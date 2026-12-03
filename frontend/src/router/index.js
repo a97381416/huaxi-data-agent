@@ -42,6 +42,12 @@ const routes = [
         meta: { title: '智能对话' }
       },
       {
+        path: 'memory',
+        name: 'memory-manage',
+        component: () => import('@/views/MemoryManageView.vue'),
+        meta: { title: '我的记忆' }
+      },
+      {
         path: 'users',
         name: 'user-manage',
         component: () => import('@/views/UserManageView.vue'),

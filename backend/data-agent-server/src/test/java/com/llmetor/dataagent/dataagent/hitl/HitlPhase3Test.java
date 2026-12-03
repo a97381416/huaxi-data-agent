@@ -378,6 +378,7 @@ class HitlPhase3Test {
                         descs, true)),
                 "请选择要填报的项目 / 草稿",
                 true,
+                null,
                 "1001",
                 "conv-req-fast"));
 
@@ -403,7 +404,7 @@ class HitlPhase3Test {
         List<AskUserQuestionTool.QuestionItem> reqQuestions = List.of(
                 new AskUserQuestionTool.QuestionItem("Q1", "请选择审核结论：", "single", List.of("审批通过", "驳回退回"), false));
         HitlParkException parkEx = assertThrows(HitlParkException.class, () ->
-                askTool.askUserQuestion(reqQuestions, "请确认审核处理方式", true, "1001", "conv-req-park"));
+                askTool.askUserQuestion(reqQuestions, "请确认审核处理方式", true, null, "1001", "conv-req-park"));
         String decId = parkEx.getDecisionId();
         assertNotNull(decId);
 
@@ -420,7 +421,7 @@ class HitlPhase3Test {
         RunnableParams rp = RunnableParams.builder().conversationId("conv-req-park").userId("1001").build();
         ToolExecutionContext.set(rp, "conv-req-park", "tc-req", null, null, decId, null, null);
         try {
-            String resumedOut = askTool.askUserQuestion(reqQuestions, "请确认审核处理方式", true, "1001", "conv-req-park");
+            String resumedOut = askTool.askUserQuestion(reqQuestions, "请确认审核处理方式", true, null, "1001", "conv-req-park");
             assertTrue(resumedOut.contains("驳回退回"));
             assertEquals(1, decisionService.listByConversation(1001L, "conv-req-park").size());
         } finally {

@@ -44,28 +44,37 @@ public class AskUserQuestionTool {
             @ToolParam(description = "题型：single（单选）、multiple（多选）、text（文本输入）", required = false) String type,
             @ToolParam(description = "候选项列表（single/multiple 时必填）", required = false) List<String> options,
             @ToolParam(description = "选项副标题映射（键为候选项文案，值为单行字符串，如\"草稿批次 DOC-202611 · 已填 2/8 项\"；不要传数组，可选）", required = false) Map<String, Object> optionDescriptions,
-            @ToolParam(description = "是否允许用户输入自定义“其他”选项，默认 true", required = false) Boolean allowCustom
+            @ToolParam(description = "是否允许用户输入自定义“其他”选项，默认 true", required = false) Boolean allowCustom,
+            @ToolParam(description = "可选：默认值（text 题为预填文本，如根据填报内容生成的默认提交说明；single 题为默认选中项；multiple 题为默认选中项数组）", required = false) Object defaultValue
     ) {
-        /** 向下兼容 5 参构造（无需传递 optionDescriptions） */
+        /** 向下兼容 5 参构造（无需传递 optionDescriptions / defaultValue） */
         public QuestionItem(String id, String title, String type, List<String> options, Boolean allowCustom) {
-            this(id, title, type, options, null, allowCustom);
+            this(id, title, type, options, null, allowCustom, null);
+        }
+
+        /** 向下兼容 6 参构造（无需传递 defaultValue） */
+        public QuestionItem(String id, String title, String type, List<String> options,
+                            Map<String, Object> optionDescriptions, Boolean allowCustom) {
+            this(id, title, type, options, optionDescriptions, allowCustom, null);
         }
     }
 
-    /** 向下兼容 4 参调用入口（默认 required=false 可选澄清） */
+    /** 向下兼容 4 参调用入口（默认 required=false 可选澄清、无上下文区） */
     public String askUserQuestion(List<QuestionItem> questions, String contextHint,
                                   String userId, String conversationId) {
-        return askUserQuestion(questions, contextHint, false, userId, conversationId);
+        return askUserQuestion(questions, contextHint, false, null, userId, conversationId);
     }
 
     @Tool(name = TOOL_NAME,
-            description = "向用户弹出 1~4 个结构化问题卡片（支持 single 单选、multiple 多选、text 填空及 optionDescriptions 选项副标题）。" +
+            description = "向用户弹出 1~4 个结构化问题卡片（支持 single 单选、multiple 多选、text 填空、optionDescriptions 选项副标题及 defaultValue 默认值预填）。" +
                     "required=true 为业务必选（禁止跳过，超 60 秒转后台挂起待办，适用于选项目/草稿/阶段/节点/待审或被驳任务/审核结论与意见/文件类别绑定）；" +
-                    "required=false（默认）为需求口径轻量澄清（60 秒超时或跳过则按默认假设继续）。")
+                    "required=false（默认）为需求口径轻量澄清（60 秒超时或跳过则按默认假设继续）。" +
+                    "contextMarkdown 可在卡片顶部附带精简只读业务上下文（如待审条目表、任务头信息），让用户无需翻看抽屉即可对照作答（严禁整段冗余长文，10 行内为宜）。")
     public String askUserQuestion(
             @ToolParam(description = "问题列表（1~4 题）", required = true) List<QuestionItem> questions,
             @ToolParam(description = "提问背景或引导标题（可选；必选模式下优先作为卡片标题展示）", required = false) String contextHint,
             @ToolParam(description = "是否必答：true=业务必选（禁止跳过，超60s转挂起待办）；false=可选澄清（默认，60s自动跳过）", required = false) Boolean required,
+            @ToolParam(description = "可选：卡片顶部只读业务上下文（Markdown，如精简待审条目表/任务头，帮助用户对照作答）", required = false) String contextMarkdown,
             @ToolParam(description = "用户身份标识，由框架自动注入真实值", required = false) String userId,
             @ToolParam(description = "会话标识，由框架自动注入真实值", required = false) String conversationId) {
 
@@ -116,6 +125,10 @@ public class AskUserQuestionTool {
                 }
             }
             item.put("allowCustom", q.allowCustom() != null ? q.allowCustom() : !"text".equals(qType));
+            Object normalizedDefault = normalizeDefaultValue(qType, q.defaultValue(), opts);
+            if (normalizedDefault != null) {
+                item.put("defaultValue", normalizedDefault);
+            }
             normalized.add(item);
         }
 
@@ -124,6 +137,9 @@ public class AskUserQuestionTool {
         rawPayload.put("required", isRequired);
         if (StringUtils.hasText(contextHint)) {
             rawPayload.put("contextHint", contextHint.trim());
+        }
+        if (StringUtils.hasText(contextMarkdown)) {
+            rawPayload.put("contextMarkdown", contextMarkdown.trim());
         }
 
         String actionLabel = isRequired ? "需要您做出选择确认" : "需求细节确认";
@@ -156,6 +172,10 @@ public class AskUserQuestionTool {
             decisionService.emitWithdrawn(entity);
             return "⏭️ 用户选择跳过需求补充。请先简要说明您的默认假设口径，然后继续完成任务。";
         }
+        if (STATUS_ABORTED.equals(entity.status())) {
+            decisionService.emitResolved(entity);
+            return "⏹️ 用户已取消本次选择确认并终止流程，请简短友好收口，不要继续往下执行。";
+        }
         if (STATUS_EXPIRED.equals(entity.status()) || STATUS_SUPERSEDED.equals(entity.status())) {
             decisionService.emitWithdrawn(entity);
             return "⏹️ 该需求澄清提问已被新对话取代或已过期。";
@@ -180,6 +200,11 @@ public class AskUserQuestionTool {
                 }
                 decisionService.markSoftTimedOut(decId);
                 yield "⌛ 用户在 60 秒内未作答（已自动跳过，流程不中断）。请先简要说明您的默认假设口径，然后继续完成任务。";
+            }
+            case ABORTED -> {
+                DecisionEntity updated = decisionService.findById(decId);
+                decisionService.emitResolved(updated != null ? updated : entity);
+                yield "⏹️ 用户已取消本次选择确认并终止流程，请简短友好收口，不要继续往下执行。";
             }
             case EXPIRED, SUPERSEDED -> {
                 DecisionEntity updated = decisionService.findById(decId);
@@ -208,6 +233,39 @@ public class AskUserQuestionTool {
                     .orElse(null);
         }
         return String.valueOf(v);
+    }
+
+    private static Object normalizeDefaultValue(String qType, Object rawDefault, List<String> opts) {
+        if (rawDefault == null) {
+            return null;
+        }
+        if ("text".equals(qType)) {
+            String s = String.valueOf(rawDefault).trim();
+            return s.isEmpty() ? null : s;
+        }
+        if ("single".equals(qType)) {
+            String s = String.valueOf(rawDefault).trim();
+            return (!s.isEmpty() && opts.contains(s)) ? s : null;
+        }
+        if ("multiple".equals(qType)) {
+            List<String> matched = new ArrayList<>();
+            if (rawDefault instanceof List<?> list) {
+                for (Object it : list) {
+                    if (it == null) continue;
+                    String s = String.valueOf(it).trim();
+                    if (!s.isEmpty() && opts.contains(s) && !matched.contains(s)) {
+                        matched.add(s);
+                    }
+                }
+            } else {
+                String s = String.valueOf(rawDefault).trim();
+                if (!s.isEmpty() && opts.contains(s)) {
+                    matched.add(s);
+                }
+            }
+            return matched.isEmpty() ? null : matched;
+        }
+        return null;
     }
 
     private static Long parseUserId(String userId) {

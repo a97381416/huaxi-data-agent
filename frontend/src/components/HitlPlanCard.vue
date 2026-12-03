@@ -1,8 +1,8 @@
 <template>
   <div
     :id="`hitl-card-${card.decisionId}`"
-    class="rounded-xl border transition-all duration-300"
-    :class="wrapperClass"
+    class="border transition-all duration-300"
+    :class="[inSidebar ? 'rounded-lg' : 'rounded-xl', wrapperClass]"
   >
     <!-- 1. 待拍板态 -->
     <template v-if="isPendingActive">
@@ -107,7 +107,8 @@ import md from '@/utils/markdown'
 
 const props = defineProps({
   card: { type: Object, required: true },
-  highlighted: { type: Boolean, default: false }
+  highlighted: { type: Boolean, default: false },
+  inSidebar: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['decided', 'expired'])

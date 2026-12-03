@@ -1,8 +1,8 @@
 <template>
   <div
     :id="`hitl-card-${card.decisionId}`"
-    class="rounded-xl border transition-all duration-300"
-    :class="wrapperClass"
+    class="border transition-all duration-300"
+    :class="[inSidebar ? 'rounded-lg' : 'rounded-xl', wrapperClass]"
   >
     <!-- 1. 待人工核对态（橙色警戒） -->
     <template v-if="isPendingActive">
@@ -109,7 +109,8 @@ import { decideHitlDecision } from '@/api/hitl'
 
 const props = defineProps({
   card: { type: Object, required: true },
-  highlighted: { type: Boolean, default: false }
+  highlighted: { type: Boolean, default: false },
+  inSidebar: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['decided', 'expired'])

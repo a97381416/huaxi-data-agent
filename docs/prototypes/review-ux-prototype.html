@@ -1,0 +1,2175 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>审核工作台交互原型 · MD讲重点 + 非阻塞业务卡 + 右侧抽屉 + 底部HITL</title>
+  <style>
+    :root {
+      --blue-600: #2563eb;
+      --blue-700: #1d4ed8;
+      --blue-50: #eff6ff;
+      --blue-100: #dbeafe;
+      --blue-200: #bfdbfe;
+      --gray-50: #f9fafb;
+      --gray-100: #f3f4f6;
+      --gray-200: #e5e7eb;
+      --gray-300: #d1d5db;
+      --gray-400: #9ca3af;
+      --gray-500: #6b7280;
+      --gray-700: #374151;
+      --gray-900: #111827;
+      --green-600: #16a34a;
+      --green-50: #f0fdf4;
+      --green-200: #bbf7d0;
+      --amber-600: #d97706;
+      --amber-50: #fffbeb;
+      --amber-200: #fde68a;
+      --red-600: #dc2626;
+      --red-50: #fef2f2;
+      --red-200: #fecaca;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--gray-50);
+      color: var(--gray-700);
+      font-size: 14px;
+      line-height: 1.5;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    button {
+      font-family: inherit;
+      cursor: pointer;
+      border: none;
+      background: transparent;
+      padding: 0;
+      color: inherit;
+    }
+
+    .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+
+    /* 顶部原型导航栏 */
+    .proto-header {
+      height: 56px;
+      background: #fff;
+      border-bottom: 1px solid var(--gray-200);
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-shrink: 0;
+      z-index: 20;
+    }
+    .proto-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      color: var(--gray-900);
+      font-size: 15px;
+    }
+    .proto-badge {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--blue-600);
+      background: var(--blue-50);
+      border: 1px solid var(--blue-100);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .step-tabs {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .step-tab {
+      font-size: 12px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--gray-200);
+      background: #fff;
+      color: var(--gray-700);
+      transition: all 0.15s;
+    }
+    .step-tab:hover { background: var(--gray-50); border-color: var(--gray-300); }
+    .step-tab.active {
+      background: var(--blue-50);
+      border-color: var(--blue-200);
+      color: var(--blue-600);
+      font-weight: 600;
+    }
+
+    /* 主对话容器 */
+    .chat-shell {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      max-width: 960px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 0 16px;
+    }
+
+    .chat-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 20px 4px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .chat-scroll::-webkit-scrollbar,
+    .thin-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .chat-scroll::-webkit-scrollbar-thumb,
+    .thin-scroll::-webkit-scrollbar-thumb { background: var(--gray-300); border-radius: 999px; }
+
+    /* 消息行 */
+    .msg-user {
+      display: flex;
+      justify-content: flex-end;
+    }
+    .user-bubble {
+      background: var(--blue-600);
+      color: #fff;
+      padding: 10px 16px;
+      border-radius: 16px 16px 4px 16px;
+      font-size: 14px;
+      max-width: 75%;
+      box-shadow: 0 1px 2px rgba(37, 99, 235, 0.15);
+    }
+
+    .msg-ai {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .ai-md {
+      color: var(--gray-900);
+      font-size: 14px;
+      line-height: 1.65;
+      padding: 0 2px;
+    }
+    .ai-md strong { color: var(--gray-900); }
+    .ai-md .hl-red { color: var(--red-600); font-weight: 600; }
+    .ai-md .hl-amber { color: var(--amber-600); font-weight: 600; }
+    .ai-md .hl-blue { color: var(--blue-600); font-weight: 600; }
+
+    /* 通用非阻塞业务卡 */
+    .biz-card {
+      background: #fff;
+      border: 1px solid var(--gray-200);
+      border-radius: 12px;
+      box-shadow: 0 1px 3px rgba(17, 24, 39, 0.04);
+      overflow: hidden;
+    }
+    .biz-card-head {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--gray-100);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: #fff;
+    }
+    .biz-card-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--gray-900);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .biz-card-sub {
+      font-size: 12px;
+      color: var(--gray-500);
+      font-weight: 400;
+    }
+
+    /* 筛选工具条 */
+    .filter-bar {
+      padding: 10px 16px;
+      background: var(--gray-50);
+      border-bottom: 1px solid var(--gray-100);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .filter-left {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .search-input {
+      height: 30px;
+      width: 210px;
+      border: 1px solid var(--gray-200);
+      border-radius: 8px;
+      padding: 0 10px;
+      font-size: 12px;
+      background: #fff;
+      color: var(--gray-700);
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--blue-600); box-shadow: 0 0 0 2px var(--blue-50); }
+    .pill {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      border: 1px solid var(--gray-200);
+      background: #fff;
+      color: var(--gray-600);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: all 0.15s;
+    }
+    .pill:hover { border-color: var(--gray-300); background: var(--gray-50); }
+    .pill.active {
+      background: var(--blue-50);
+      border-color: var(--blue-200);
+      color: var(--blue-600);
+      font-weight: 600;
+    }
+    .pill.danger.active {
+      background: var(--red-50);
+      border-color: var(--red-200);
+      color: var(--red-600);
+    }
+    .pill.warn.active {
+      background: var(--amber-50);
+      border-color: var(--amber-200);
+      color: var(--amber-600);
+    }
+
+    /* 表格样式 */
+    table.clean-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    table.clean-table th {
+      text-align: left;
+      padding: 8px 12px;
+      background: var(--gray-50);
+      color: var(--gray-500);
+      font-weight: 500;
+      border-bottom: 1px solid var(--gray-100);
+      white-space: nowrap;
+    }
+    table.clean-table td {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--gray-100);
+      color: var(--gray-700);
+      vertical-align: middle;
+    }
+    table.clean-table tbody tr:last-child td { border-bottom: none; }
+    table.clean-table tbody tr:hover { background: #fafcff; }
+    table.clean-table tbody tr.row-warn { background: #fffdf5; }
+    table.clean-table tbody tr.row-danger { background: #fff9f9; }
+
+    /* 标签 */
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .tag-green { background: var(--green-50); color: var(--green-600); border: 1px solid var(--green-200); }
+    .tag-red { background: var(--red-50); color: var(--red-600); border: 1px solid var(--red-200); }
+    .tag-amber { background: var(--amber-50); color: var(--amber-600); border: 1px solid var(--amber-200); }
+    .tag-blue { background: var(--blue-50); color: var(--blue-600); border: 1px solid var(--blue-100); }
+    .tag-gray { background: var(--gray-100); color: var(--gray-500); border: 1px solid var(--gray-200); }
+
+    .micro-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 10px;
+      background: var(--gray-100);
+      color: var(--gray-600);
+      margin-left: 4px;
+    }
+    .micro-badge.warn { background: var(--amber-50); color: var(--amber-600); }
+
+    /* 按钮 */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      transition: all 0.15s;
+    }
+    .btn-primary { background: var(--blue-600); color: #fff; }
+    .btn-primary:hover { background: var(--blue-700); }
+    .btn-default { background: #fff; border: 1px solid var(--gray-200); color: var(--gray-700); }
+    .btn-default:hover { background: var(--gray-50); border-color: var(--gray-300); }
+    .btn-link { color: var(--blue-600); padding: 2px 6px; height: auto; border-radius: 6px; }
+    .btn-link:hover { background: var(--blue-50); }
+    .btn-danger-plain { background: var(--red-50); border: 1px solid var(--red-200); color: var(--red-600); }
+    .btn-danger-plain:hover { background: #fee2e2; }
+
+    /* 分页栏 */
+    .card-foot {
+      padding: 10px 16px;
+      border-top: 1px solid var(--gray-100);
+      background: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--gray-500);
+    }
+    .pager { display: flex; align-items: center; gap: 6px; }
+    .pager button {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--gray-200);
+      background: #fff;
+      font-size: 12px;
+    }
+    .pager button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .pager button:not(:disabled):hover { background: var(--gray-50); }
+
+    /* 详情卡：三大区块 */
+    .meta-grid {
+      padding: 12px 16px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px 16px;
+      font-size: 12px;
+      background: #fff;
+    }
+    .meta-item { display: flex; gap: 6px; min-width: 0; }
+    .meta-label { color: var(--gray-400); flex-shrink: 0; }
+    .meta-val { color: var(--gray-900); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .meta-extra {
+      padding: 10px 16px 12px;
+      border-top: 1px dashed var(--gray-200);
+      background: var(--gray-50);
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px 16px;
+      font-size: 12px;
+    }
+    .risk-banner {
+      padding: 8px 16px;
+      background: var(--amber-50);
+      border-top: 1px solid var(--amber-200);
+      border-bottom: 1px solid var(--amber-200);
+      font-size: 12px;
+      color: #92400e;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* 节点手风琴 */
+    .node-list { padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+    .node-group {
+      border: 1px solid var(--gray-200);
+      border-radius: 10px;
+      overflow: hidden;
+      background: #fff;
+    }
+    .node-head {
+      padding: 9px 12px;
+      background: var(--gray-50);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.15s;
+    }
+    .node-head:hover { background: var(--gray-100); }
+    .node-head-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--gray-900);
+    }
+    .node-arrow {
+      display: inline-block;
+      width: 14px;
+      font-size: 11px;
+      color: var(--gray-500);
+      transition: transform 0.15s;
+    }
+    .node-group.collapsed .node-arrow { transform: rotate(-90deg); }
+    .node-group.collapsed .node-body { display: none; }
+    .node-stats { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+
+    .file-link {
+      color: var(--blue-600);
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .file-link:hover { text-decoration: underline; }
+    .ellipsis-1 {
+      max-width: 180px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* 审核信息区 */
+    .audit-section {
+      padding: 12px 16px;
+      border-top: 1px solid var(--gray-100);
+      background: var(--gray-50);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .chain-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chain-step {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      border: 1px solid var(--gray-200);
+      background: #fff;
+      color: var(--gray-500);
+    }
+    .chain-step.done { background: var(--green-50); border-color: var(--green-200); color: var(--green-600); }
+    .chain-step.current { background: var(--blue-50); border-color: var(--blue-200); color: var(--blue-600); font-weight: 600; }
+    .trace-list { display: flex; flex-direction: column; gap: 5px; margin-top: 2px; }
+    .trace-item { color: var(--gray-700); display: flex; gap: 8px; align-items: baseline; }
+    .trace-time { color: var(--gray-400); font-size: 11px; flex-shrink: 0; }
+
+    /* 底部区域：正常输入框 vs HITL 审核工作台 */
+    .bottom-dock {
+      flex-shrink: 0;
+      padding: 10px 0 14px;
+      background: linear-gradient(to top, var(--gray-50) 80%, rgba(249,250,251,0));
+    }
+    .composer {
+      background: #fff;
+      border: 1px solid var(--gray-200);
+      border-radius: 14px;
+      padding: 10px 12px;
+      box-shadow: 0 2px 8px rgba(17, 24, 39, 0.05);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .composer input {
+      flex: 1;
+      border: none;
+      outline: none;
+      font-size: 14px;
+      color: var(--gray-900);
+    }
+    .composer-hint {
+      font-size: 11px;
+      color: var(--green-600);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      margin-bottom: 6px;
+      padding-left: 4px;
+    }
+    .dot-green { width: 7px; height: 7px; border-radius: 50%; background: var(--green-600); display: inline-block; }
+
+    /* 底部 HITL 工作台卡 */
+    .hitl-dock {
+      background: #fff;
+      border: 1px solid var(--blue-200);
+      border-radius: 14px;
+      box-shadow: 0 8px 24px rgba(17, 24, 39, 0.12);
+      overflow: hidden;
+    }
+    .hitl-bar {
+      padding: 8px 14px;
+      background: var(--blue-50);
+      border-bottom: 1px solid var(--blue-100);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--blue-700);
+    }
+    .hitl-body {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .radio-group { display: flex; gap: 10px; flex-wrap: wrap; }
+    .radio-opt {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--gray-200);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .radio-opt.selected {
+      border-color: var(--blue-600);
+      background: var(--blue-50);
+      color: var(--blue-700);
+      font-weight: 600;
+    }
+    .hitl-textarea {
+      width: 100%;
+      min-height: 62px;
+      border: 1px solid var(--gray-200);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+      font-family: inherit;
+      resize: vertical;
+      outline: none;
+    }
+    .hitl-textarea:focus { border-color: var(--blue-600); }
+    .hitl-mini {
+      background: #fff;
+      border: 1px solid var(--blue-200);
+      border-radius: 12px;
+      padding: 9px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.08);
+    }
+
+    /* 右侧抽屉（更多字段 & 宽屏全貌） */
+    .drawer-mask {
+      position: fixed;
+      inset: 0;
+      background: rgba(17, 24, 39, 0.35);
+      z-index: 50;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+    }
+    .drawer-mask.open { opacity: 1; pointer-events: auto; }
+    .drawer-panel {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      width: 440px;
+      max-width: 92vw;
+      background: #fff;
+      box-shadow: -8px 0 28px rgba(17, 24, 39, 0.14);
+      z-index: 60;
+      transform: translateX(100%);
+      transition: transform 0.22s ease;
+      display: flex;
+      flex-direction: column;
+    }
+    .drawer-panel.wide { width: 880px; }
+    .drawer-panel.picker { width: 480px; }
+    .drawer-panel.open { transform: translateX(0); }
+
+    /* 抽屉内区块卡片与锚点导航 */
+    .drawer-nav {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 18px;
+      background: var(--gray-50);
+      border-bottom: 1px solid var(--gray-100);
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+    .drawer-nav-btn {
+      padding: 4px 10px;
+      border-radius: 6px;
+      color: var(--gray-600);
+      font-weight: 500;
+    }
+    .drawer-nav-btn:hover { background: #fff; color: var(--blue-600); }
+    .drawer-section {
+      border: 1px solid var(--gray-200);
+      border-radius: 10px;
+      overflow: hidden;
+      background: #fff;
+      margin-bottom: 16px;
+    }
+    .drawer-section-head {
+      padding: 10px 14px;
+      background: var(--gray-50);
+      border-bottom: 1px solid var(--gray-100);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--gray-900);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    /* 右侧选人抽屉 */
+    .dept-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .person-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 12px;
+      border: 1px solid var(--gray-200);
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.15s;
+      margin-bottom: 8px;
+      background: #fff;
+    }
+    .person-item:hover { border-color: var(--blue-200); background: #fafcff; }
+    .person-item.checked { border-color: var(--blue-600); background: var(--blue-50); }
+    .person-avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: var(--blue-100);
+      color: var(--blue-700);
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    /* 部分通过逐条判定：审核状态切换 & PM意见输入框 */
+    .judge-switch {
+      display: inline-flex;
+      border: 1px solid var(--gray-200);
+      border-radius: 7px;
+      overflow: hidden;
+      background: #fff;
+    }
+    .judge-btn {
+      padding: 4px 9px;
+      font-size: 11px;
+      color: var(--gray-500);
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+    .judge-btn.pass-active {
+      background: var(--green-50);
+      color: var(--green-600);
+      font-weight: 600;
+    }
+    .judge-btn.reject-active {
+      background: var(--red-50);
+      color: var(--red-600);
+      font-weight: 600;
+    }
+    .pm-input {
+      width: 100%;
+      border: 1px solid var(--gray-200);
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 12px;
+      font-family: inherit;
+      color: var(--gray-900);
+      background: #fff;
+      outline: none;
+    }
+    .pm-input:focus { border-color: var(--blue-600); box-shadow: 0 0 0 2px var(--blue-50); }
+    .pm-input.req-danger { border-color: var(--red-200); background: #fffafa; }
+    .pm-input.req-warn { border-color: var(--amber-200); background: #fffdf5; }
+    .drawer-head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--gray-100);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .drawer-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 16px 18px;
+    }
+    .drawer-foot {
+      padding: 12px 18px;
+      border-top: 1px solid var(--gray-100);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #fff;
+    }
+    .kv-list { display: flex; flex-direction: column; gap: 12px; }
+    .kv-row { display: flex; flex-direction: column; gap: 4px; }
+    .kv-k { font-size: 11px; color: var(--gray-400); }
+    .kv-v {
+      font-size: 13px;
+      color: var(--gray-900);
+      background: var(--gray-50);
+      border: 1px solid var(--gray-100);
+      border-radius: 8px;
+      padding: 8px 10px;
+      line-height: 1.55;
+    }
+    .kv-v.opinion { background: var(--blue-50); border-color: var(--blue-100); color: var(--blue-700); }
+
+    /* 轻量 Toast */
+    .toast {
+      position: fixed;
+      top: 70px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-10px);
+      background: var(--gray-900);
+      color: #fff;
+      padding: 8px 16px;
+      border-radius: 10px;
+      font-size: 12px;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.2s;
+      z-index: 100;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+  <!-- 顶栏：原型演示模式 -->
+  <header class="proto-header">
+    <div class="proto-brand">
+      <span>华西项管 · 审核工作台交互原型</span>
+      <span class="proto-badge">MD讲重点 + 非阻塞业务卡 + 右侧抽屉 + 底部HITL</span>
+    </div>
+    <div class="step-tabs">
+      <button class="step-tab active" id="tabStep1" onclick="jumpToStep(1)">① 查待办（56条列表卡）</button>
+      <button class="step-tab" id="tabStep2" onclick="jumpToStep(2)">② 看详情（多节点 + 抽屉）</button>
+      <button class="step-tab" id="tabStep3" onclick="jumpToStep(3)">③ 进审核（底部HITL卡）</button>
+    </div>
+  </header>
+
+  <!-- 主对话区 -->
+  <main class="chat-shell">
+    <div class="chat-scroll" id="chatScroll">
+
+      <!-- ==================== Turn 1：查待办 ==================== -->
+      <div class="msg-user">
+        <div class="user-bubble">我还有哪些处理事项？</div>
+      </div>
+
+      <div class="msg-ai" id="turn1Block">
+        <!-- 1. AI 正文（MD）：只讲重点，绝不把 56 条铺成纯文本 -->
+        <div class="ai-md">
+          您当前名下共有 <strong>56 条</strong>待审任务（全部为「资料备案」· 审批中），其中
+          <span class="hl-red">12 条已等待 ≥ 7 天</span>（建议优先处理），
+          <span class="hl-amber">4 条为特殊流程</span>（通过后需指定下级会签）。
+          您可以在下方卡片里搜索筛选，点击任意行的「查看详情」先核对资料，确认后再发起审核。
+        </div>
+
+        <!-- 2. 正文内嵌非阻塞业务卡：待审任务列表卡 -->
+        <section class="biz-card">
+          <div class="biz-card-head">
+            <div class="biz-card-title">
+              <span>📋 待审任务列表</span>
+              <span class="biz-card-sub">共 56 条 · 默认按等待时长倒序</span>
+            </div>
+            <span class="tag tag-green">非阻塞浏览 · 随时可继续对话</span>
+          </div>
+
+          <div class="filter-bar">
+            <div class="filter-left">
+              <input
+                type="text"
+                class="search-input"
+                id="todoSearch"
+                placeholder="🔍 搜索项目名 / 任务名 / 提交人..."
+                oninput="renderTodoTable()"
+              />
+              <button class="pill active" data-filter="all" onclick="setTodoFilter('all', this)">全部 56</button>
+              <button class="pill danger" data-filter="overdue" onclick="setTodoFilter('overdue', this)">超期 ≥7天 12</button>
+              <button class="pill warn" data-filter="special" onclick="setTodoFilter('special', this)">特殊流程 4</button>
+            </div>
+            <span class="biz-card-sub" id="todoMatchInfo">显示 1–5 条</span>
+          </div>
+
+          <div style="overflow-x: auto;">
+            <table class="clean-table">
+              <thead>
+                <tr>
+                  <th style="width: 44px;">#</th>
+                  <th>任务名称</th>
+                  <th style="width: 96px;">流程类型</th>
+                  <th style="width: 90px;">提交人</th>
+                  <th style="width: 82px;">已等待</th>
+                  <th style="width: 96px; text-align: right;">操作</th>
+                </tr>
+              </thead>
+              <tbody id="todoTbody"></tbody>
+            </table>
+          </div>
+
+          <div class="card-foot">
+            <span>💡 点击「查看详情」先在正文查看节点与附件，不会立即弹出审核签字卡</span>
+            <div class="pager">
+              <button id="todoPrev" onclick="changeTodoPage(-1)">上一页</button>
+              <span id="todoPageLabel" class="mono">1 / 3</span>
+              <button id="todoNext" onclick="changeTodoPage(1)">下一页</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- ==================== Turn 2：看详情（点击查看详情后展开） ==================== -->
+      <div class="msg-user" id="turn2User">
+        <div class="user-bubble" id="turn2UserText">查看详情：南三高速公路项目_项目前期_前期配套文件</div>
+      </div>
+
+      <div class="msg-ai" id="turn2Ai">
+        <!-- AI 正文（MD）：提炼风险与审阅重点 -->
+        <div class="ai-md">
+          已为您加载 <strong>南三高速公路项目_项目前期_前期配套文件</strong> 的完整台账明细：
+          共 <strong>3 个文件节点、12 项填报条目</strong>，当前重点关注
+          <span class="hl-red">2 项空缺</span> 和 <span class="hl-amber">1 项上次退回待复核</span>。
+          该任务为 <span class="hl-red">特殊流程</span>，PM 审核通过后需指定下级会签审批人。
+        </div>
+
+        <!-- 正文内嵌非阻塞业务卡：三段式台账详情卡 -->
+        <section class="biz-card">
+          <!-- 卡片头 -->
+          <div class="biz-card-head">
+            <div class="biz-card-title">
+              <span>🧾 台账审核详情</span>
+              <span class="mono biz-card-sub">HX-2026-0089</span>
+              <span class="tag tag-red">特殊流程</span>
+              <span class="tag tag-blue">PM审核（逐条意见）</span>
+            </div>
+            <button class="btn-link" style="font-size: 12px;" id="toggleMetaBtn" onclick="toggleExtraMeta()">
+              展开更多基本信息 ▾
+            </button>
+          </div>
+
+          <!-- 区块 1：基本信息（默认 6 个核心字段） -->
+          <div class="meta-grid">
+            <div class="meta-item"><span class="meta-label">所属项目：</span><span class="meta-val">南三高速公路项目</span></div>
+            <div class="meta-item"><span class="meta-label">阶段 / 环节：</span><span class="meta-val">项目前期 / 前期配套文件</span></div>
+            <div class="meta-item"><span class="meta-label">台账状态：</span><span class="meta-val" style="color:var(--blue-600);">审批中（二次重提）</span></div>
+            <div class="meta-item"><span class="meta-label">提交人：</span><span class="meta-val">系统管理员 · 1天前</span></div>
+            <div class="meta-item"><span class="meta-label">会签位置：</span><span class="meta-val" style="color:var(--green-600);">本节点最后一位</span></div>
+            <div class="meta-item"><span class="meta-label">终结权限：</span><span class="meta-val" style="color:var(--amber-600);">无（通过须选下级）</span></div>
+          </div>
+
+          <!-- 折叠的更多基本信息 -->
+          <div class="meta-extra hidden" id="extraMetaBox">
+            <div class="meta-item"><span class="meta-label">项目编号：</span><span class="meta-val mono">PRJ-NS-2026-014</span></div>
+            <div class="meta-item"><span class="meta-label">所属部门：</span><span class="meta-val">工程前期部</span></div>
+            <div class="meta-item"><span class="meta-label">创建时间：</span><span class="meta-val mono">2026-12-01 14:20:08</span></div>
+            <div class="meta-item"><span class="meta-label">任务 ID：</span><span class="meta-val mono">1894512008834129921</span></div>
+            <div class="meta-item"><span class="meta-label">填报统计：</span><span class="meta-val">已取得 9 · 空缺 2 · 不涉及 1</span></div>
+            <div class="meta-item"><span class="meta-label">流程说明：</span><span class="meta-val">通过后须安排部门会签</span></div>
+          </div>
+
+          <!-- 风险速览 -->
+          <div class="risk-banner">
+            <span>⚠️</span>
+            <span><strong>审阅重点：</strong>「用地批准书」「施工图预算说明」为<strong>空缺</strong>状态，PM 审核必须填写具体说明；「招标代理委托协议」为<strong>上次退回</strong>条目，请核对是否已补正。</span>
+          </div>
+
+          <!-- 区块 2：文件填报信息（多节点 -> 多文件类别） -->
+          <div class="filter-bar">
+            <div class="filter-left">
+              <input
+                type="text"
+                class="search-input"
+                id="detailSearch"
+                placeholder="🔍 搜索文件节点 / 文件类别..."
+                oninput="renderDetailNodes()"
+              />
+              <button class="pill active" onclick="setDetailFilter('all', this)">全部 12</button>
+              <button class="pill danger" onclick="setDetailFilter('vacant', this)">空缺 2</button>
+              <button class="pill warn" onclick="setDetailFilter('returned', this)">上次退回 1</button>
+              <button class="pill" onclick="setDetailFilter('hasExtra', this)">有备注/附件 4</button>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button class="btn-link" style="font-size:12px;" onclick="toggleAllNodes(true)">全部展开</button>
+              <button class="btn-link" style="font-size:12px;" onclick="toggleAllNodes(false)">全部收起</button>
+            </div>
+          </div>
+
+          <div class="node-list" id="detailNodeList"></div>
+
+          <!-- 区块 3：审核信息（审批链 + 审批轨迹） -->
+          <div class="audit-section">
+            <div class="chain-row">
+              <span style="color:var(--gray-500); font-weight:500;">审批链：</span>
+              <span class="chain-step done">✓ 发起人 · 系统管理员</span>
+              <span style="color:var(--gray-300);">→</span>
+              <span class="chain-step current">● PM审核 · 当前节点</span>
+              <span style="color:var(--gray-300);">→</span>
+              <span class="chain-step">下级部门会签（通过时指定）</span>
+            </div>
+
+            <div class="trace-list">
+              <div class="trace-item">
+                <span class="trace-time mono">12-01 14:20</span>
+                <span><strong>系统管理员</strong> 重新提交申报 —「已补传招标代理委托协议盖章扫描件，用地批准书附受理回执」</span>
+              </div>
+              <div id="moreTraceBox" class="hidden" style="display:flex; flex-direction:column; gap:5px;">
+                <div class="trace-item">
+                  <span class="trace-time mono">11-29 17:05</span>
+                  <span><strong>张伟（PM）</strong> <span class="tag tag-amber">部分通过</span> —「第 10 项缺签字盖章页，退回补正」</span>
+                </div>
+                <div class="trace-item">
+                  <span class="trace-time mono">11-28 09:42</span>
+                  <span><strong>系统管理员</strong> 首次提交台账备案申请</span>
+                </div>
+              </div>
+            </div>
+            <div>
+              <button class="btn-link" style="font-size:12px; padding-left:0;" id="toggleTraceBtn" onclick="toggleMoreTrace()">
+                展开全部审批轨迹（共 3 条）▾
+              </button>
+            </div>
+          </div>
+
+          <!-- 详情卡底部操作栏（非阻塞） -->
+          <div class="card-foot">
+            <span style="color:var(--gray-500);">看完有疑问可直接在下方提问（如“核对第 1 项 PDF 里的总投资额”）</span>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-default" onclick="openWideDrawer()">⤢ 宽屏抽屉看全貌</button>
+              <button class="btn btn-primary" onclick="openReviewWorkbench()">✅ 开始审核这条任务</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+    </div>
+
+    <!-- ==================== 底部区域：默认自由输入框 / 点击“开始审核”后切换 HITL ==================== -->
+    <div class="bottom-dock">
+      <!-- 状态 1：正常自由对话输入框 -->
+      <div id="normalComposer">
+        <div class="composer-hint">
+          <span class="dot-green"></span>
+          <span>当前为非阻塞浏览态：输入框完全可用，您可以随时追问附件内容、筛选其他待办，或点击上方「开始审核这条任务」</span>
+        </div>
+        <div class="composer">
+          <input
+            type="text"
+            id="chatInput"
+            placeholder="输入问题，例如：帮我总结《可行性研究报告批复.pdf》里的总投资金额..."
+            onkeydown="if(event.key==='Enter') sendDemoChat()"
+          />
+          <button class="btn btn-primary" onclick="sendDemoChat()">发送</button>
+        </div>
+      </div>
+
+      <!-- 状态 2：HITL 审核工作台卡（仅在点击“开始审核”后出现） -->
+      <div id="hitlWorkbench" class="hitl-dock hidden">
+        <div class="hitl-bar">
+          <div style="display:flex; align-items:center; gap:8px; font-weight:600;">
+            <span>🧾 审核工作台 · 南三高速公路项目_项目前期_前期配套文件</span>
+            <span class="tag tag-red">特殊流程</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span class="mono" style="font-size:11px; color:var(--blue-600);">剩余 29:45</span>
+            <button class="btn-link" style="font-size:12px;" onclick="collapseHitl(true)">收起看正文 ▾</button>
+            <button class="btn-link" style="font-size:12px; color:var(--red-600);" onclick="closeHitl()">取消审核</button>
+          </div>
+        </div>
+        <div class="hitl-body">
+          <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+            <span style="font-size:12px; color:var(--gray-500); font-weight:500;">审核结论：</span>
+            <div class="radio-group" id="actionRadios">
+              <div class="radio-opt selected" onclick="selectAction('approve', this)">✅ 审批通过（需指定下级会签）</div>
+              <div class="radio-opt" onclick="selectAction('partial', this)">🟡 部分通过（PM 逐条退回）</div>
+              <div class="radio-opt" onclick="selectAction('reject', this)">❌ 驳回退回发起人</div>
+            </div>
+          </div>
+
+          <div id="coauditRow" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px;">
+            <span style="color:var(--gray-500); font-weight:500;">下级审批人：</span>
+            <div id="selectedApproverTags" style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;"></div>
+            <button class="btn btn-default" style="height:26px; font-size:12px;" onclick="openApproverDrawer()">+ 选择审批人 ▸</button>
+          </div>
+
+          <div id="partialSummaryRow" class="hidden" style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 12px; border-radius:8px; background:var(--amber-50); border:1px solid var(--amber-200); font-size:12px;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <strong style="color:#92400e;">🟡 PM 逐条判定：</strong>
+              <span id="partialSummaryText" style="color:var(--gray-700);">通过 10 条 · 退回 2 条</span>
+            </div>
+            <button class="btn btn-default" style="height:26px; font-size:12px; border-color:var(--amber-200); color:#92400e;" onclick="openPartialDrawer()">📝 打开右侧文件填报栏逐条判定 ▸</button>
+          </div>
+
+          <div>
+            <textarea class="hitl-textarea" id="overallOpinionInput" placeholder="请输入总体审核意见（例：资料基本齐全，用地批准书已附受理回执，同意流转至下级会签。）">资料已复核，用地批准书已附自然资源局受理回执，招标代理协议已补齐盖章页，同意通过并提交下级会签。</textarea>
+          </div>
+
+          <div style="display:flex; align-items:center; justify-content:space-between;">
+            <span style="font-size:11px; color:var(--gray-400);">提交后将触发 L3 红色终签授权卡确认，防止误操作</span>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-danger-plain" onclick="closeHitl()">返回继续浏览</button>
+              <button class="btn btn-primary" onclick="submitReviewDemo()">提交审核结论 →</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 状态 3：HITL 收起态迷你条 -->
+      <div id="hitlMini" class="hitl-mini hidden">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="width:8px; height:8px; border-radius:50%; background:var(--blue-600);"></span>
+          <strong style="color:var(--blue-600);">审核工作台已挂起</strong>
+          <span style="color:var(--gray-500);">南三高速公路项目_项目前期_前期配套文件（草稿已保留）</span>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-default" style="height:26px;" onclick="closeHitl()">退出审核</button>
+          <button class="btn btn-primary" style="height:26px;" onclick="collapseHitl(false)">展开继续审核 ▴</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- 右侧抽屉：更多字段（仿 FillExtraFieldsDrawer） -->
+  <div class="drawer-mask" id="drawerMask" onclick="closeDrawers()"></div>
+
+  <aside class="drawer-panel" id="extraDrawer">
+    <div class="drawer-head">
+      <div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <strong style="font-size:15px; color:var(--gray-900);">更多字段</strong>
+          <span class="tag tag-gray mono" id="drawerIndexBadge">1 / 12</span>
+          <span class="tag tag-gray">只读审阅</span>
+        </div>
+        <div style="font-size:12px; color:var(--gray-500); margin-top:4px;" id="drawerSubtitle">节点 · 文件类别</div>
+      </div>
+      <button style="font-size:18px; color:var(--gray-400); padding:2px 6px;" onclick="closeDrawers()">✕</button>
+    </div>
+    <div class="drawer-body thin-scroll" id="extraDrawerBody"></div>
+    <div class="drawer-foot">
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-default" id="drawerPrevBtn" onclick="stepDrawer(-1)">‹ 上一项</button>
+        <button class="btn btn-default" id="drawerNextBtn" onclick="stepDrawer(1)">下一项 ›</button>
+      </div>
+      <button class="btn btn-primary" onclick="closeDrawers()">完成</button>
+    </div>
+  </aside>
+
+  <!-- 宽屏抽屉：查看完整台账全貌（基础信息 + 可搜索文件填报信息 + 审批日志） -->
+  <aside class="drawer-panel wide" id="wideDrawer">
+    <div class="drawer-head">
+      <div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <strong style="font-size:15px; color:var(--gray-900);">完整台账全貌 · 南三高速公路项目_项目前期_前期配套文件</strong>
+          <span class="tag tag-red">特殊流程</span>
+        </div>
+        <div style="font-size:12px; color:var(--gray-500); margin-top:2px;">包含：基础信息全貌 + 文件填报信息（支持搜索筛选）+ 完整审批日志</div>
+      </div>
+      <button style="font-size:18px; color:var(--gray-400); padding:2px 6px;" onclick="closeDrawers()">✕</button>
+    </div>
+    <div class="drawer-nav">
+      <span style="color:var(--gray-400);">快速定位：</span>
+      <button class="drawer-nav-btn" onclick="scrollWideSection('wideSecBase')">① 基础信息</button>
+      <button class="drawer-nav-btn" onclick="scrollWideSection('wideSecFiles')">② 文件填报信息（12项）</button>
+      <button class="drawer-nav-btn" onclick="scrollWideSection('wideSecLogs')">③ 审批日志（3条）</button>
+    </div>
+    <div class="drawer-body thin-scroll" id="wideDrawerBody"></div>
+    <div class="drawer-foot">
+      <span style="font-size:12px; color:var(--gray-500);">共 3 个节点 · 12 项填报条目 · 3 条审批日志</span>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-default" onclick="closeDrawers()">关闭</button>
+        <button class="btn btn-primary" onclick="closeDrawers(); openReviewWorkbench();">✅ 开始审核这条任务</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 右侧抽屉：选择下级审批人（HITL 协同选人） -->
+  <aside class="drawer-panel picker" id="approverDrawer">
+    <div class="drawer-head">
+      <div>
+        <strong style="font-size:15px; color:var(--gray-900);">选择下级审批人（部门会签）</strong>
+        <div style="font-size:12px; color:var(--gray-500); margin-top:2px;">特殊流程通过后将推送给所选审批人会签</div>
+      </div>
+      <button style="font-size:18px; color:var(--gray-400); padding:2px 6px;" onclick="closeDrawers()">✕</button>
+    </div>
+    <div class="drawer-body thin-scroll">
+      <div style="margin-bottom:12px;">
+        <input
+          type="text"
+          class="search-input"
+          id="approverSearch"
+          style="width:100%; height:34px;"
+          placeholder="🔍 输入姓名、部门或职务搜索..."
+          oninput="renderApproverDrawer()"
+        />
+      </div>
+      <div class="dept-tabs" id="approverDeptTabs"></div>
+      <div id="approverListContainer"></div>
+    </div>
+    <div class="drawer-foot" style="flex-direction:column; align-items:stretch; gap:10px;">
+      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:12px;">
+        <span style="color:var(--gray-500); flex-shrink:0;">已选：</span>
+        <div id="drawerSelectedApprovers" style="display:inline-flex; gap:6px; flex-wrap:wrap;"></div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button class="btn btn-default" onclick="closeDrawers()">取消</button>
+        <button class="btn btn-primary" id="confirmApproverBtn" onclick="confirmApproverSelection()">确认选择</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 右侧浮窗抽屉：部分通过 · 文件填报逐条判定（审核状态 + 项目经理意见） -->
+  <aside class="drawer-panel wide" id="partialDrawer">
+    <div class="drawer-head">
+      <div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <strong style="font-size:15px; color:var(--gray-900);">部分通过 · 文件填报逐条判定（PM 审核）</strong>
+          <span class="tag tag-amber">退回项将固定退回发起人补正</span>
+        </div>
+        <div style="font-size:12px; color:var(--gray-500); margin-top:2px;">
+          针对不同文件类别逐条选择「审核状态」并填写「项目经理意见」（退回行与空缺/不涉及行意见必填）
+        </div>
+      </div>
+      <button style="font-size:18px; color:var(--gray-400); padding:2px 6px;" onclick="closeDrawers()">✕</button>
+    </div>
+    <div class="filter-bar" style="flex-shrink:0;">
+      <div class="filter-left">
+        <input
+          type="text"
+          class="search-input"
+          id="partialSearch"
+          placeholder="🔍 搜索节点 / 文件类别..."
+          oninput="renderPartialDrawerBody()"
+        />
+        <button class="pill active" onclick="setPartialFilter('all', this)">全部 12</button>
+        <button class="pill danger" onclick="setPartialFilter('reject', this)">仅看退回</button>
+        <button class="pill warn" onclick="setPartialFilter('vacant', this)">仅看空缺 2</button>
+      </div>
+      <div id="partialDrawerStats" style="font-size:12px; font-weight:600;"></div>
+    </div>
+    <div class="drawer-body thin-scroll" id="partialDrawerBody"></div>
+    <div class="drawer-foot">
+      <span id="partialValidateTip" style="font-size:12px; color:var(--gray-500);"></span>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-default" onclick="closeDrawers()">暂存收起</button>
+        <button class="btn btn-primary" onclick="confirmPartialDecisions()">确认逐条判定并回填工作台</button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    // ==================== 模拟数据：待审列表（代表 56 条中的样本） ====================
+    const todoTasks = [
+      { id: 1, name: '测试预警1105_其他_资产登记', flow: '常规流程', special: false, submitter: '系统管理员', days: 12 },
+      { id: 2, name: '申报2创建的项目_项目前期_企业决策文件', flow: '特殊流程', special: true, submitter: '系统管理员', days: 12 },
+      { id: 3, name: '成渝中线联络线_项目前期_土地预审', flow: '特殊流程', special: true, submitter: '李明', days: 9 },
+      { id: 4, name: '绵九高速配套工程_设计审查_施工图批复', flow: '常规流程', special: false, submitter: '王芳', days: 8 },
+      { id: 5, name: '南三高速公路项目_项目前期_前期配套文件', flow: '特殊流程', special: true, submitter: '系统管理员', days: 1 },
+      { id: 6, name: '测试权限4_内控管理_日常培训', flow: '常规流程', special: false, submitter: '系统管理员', days: 1 },
+      { id: 7, name: '测试权限4_其他_项目按需自行上传', flow: '常规流程', special: false, submitter: '系统管理员', days: 1 },
+      { id: 8, name: '南三高速公路项目_项目实施_组织管理', flow: '特殊流程', special: true, submitter: '系统管理员', days: 1 },
+      { id: 9, name: '宜攀高速支线_前期合规_环评批复备案', flow: '常规流程', special: false, submitter: '陈涛', days: 2 },
+      { id: 10, name: '泸石高速连接线_招投标_监理合同归档', flow: '常规流程', special: false, submitter: '赵敏', days: 3 },
+      { id: 11, name: '天府大道北延线_项目前期_规划选址意见', flow: '常规流程', special: false, submitter: '周杰', days: 7 },
+      { id: 12, name: '德遂高速二期_前期文件_水土保持方案', flow: '常规流程', special: false, submitter: '吴刚', days: 10 }
+    ];
+
+    let todoFilter = 'all';
+    let todoPage = 1;
+    const todoPageSize = 5;
+
+    function setTodoFilter(type, btn) {
+      todoFilter = type;
+      todoPage = 1;
+      document.querySelectorAll('#turn1Block .pill').forEach(el => el.classList.remove('active'));
+      btn.classList.add('active');
+      renderTodoTable();
+    }
+
+    function changeTodoPage(delta) {
+      todoPage += delta;
+      renderTodoTable();
+    }
+
+    function renderTodoTable() {
+      const kw = (document.getElementById('todoSearch').value || '').trim().toLowerCase();
+      let list = todoTasks.filter(t => {
+        if (todoFilter === 'overdue' && t.days < 7) return false;
+        if (todoFilter === 'special' && !t.special) return false;
+        if (kw && !(t.name.toLowerCase().includes(kw) || t.submitter.toLowerCase().includes(kw))) return false;
+        return true;
+      });
+      const totalPages = Math.max(1, Math.ceil(list.length / todoPageSize));
+      if (todoPage > totalPages) todoPage = totalPages;
+      if (todoPage < 1) todoPage = 1;
+
+      const start = (todoPage - 1) * todoPageSize;
+      const pageItems = list.slice(start, start + todoPageSize);
+
+      document.getElementById('todoMatchInfo').textContent =
+        list.length ? `匹配 ${list.length} 条（演示样本）· 当前第 ${start + 1}–${start + pageItems.length} 条` : '无匹配任务';
+      document.getElementById('todoPageLabel').textContent = `${todoPage} / ${totalPages}`;
+      document.getElementById('todoPrev').disabled = todoPage <= 1;
+      document.getElementById('todoNext').disabled = todoPage >= totalPages;
+
+      const tbody = document.getElementById('todoTbody');
+      if (!pageItems.length) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:24px; color:var(--gray-400);">未找到符合条件的待审任务</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = pageItems.map((t, idx) => `
+        <tr>
+          <td class="mono" style="color:var(--gray-400);">${start + idx + 1}</td>
+          <td style="font-weight:500; color:var(--gray-900);">${t.name}</td>
+          <td>${t.special ? '<span class="tag tag-red">特殊流程</span>' : '<span class="tag tag-gray">常规流程</span>'}</td>
+          <td>${t.submitter}</td>
+          <td>${t.days >= 7 ? `<span style="color:var(--red-600); font-weight:600;">${t.days}天 🔴</span>` : `${t.days}天`}</td>
+          <td style="text-align:right;">
+            <button class="btn-link" onclick="viewTaskDetail('${t.name}')">查看详情 →</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    // ==================== 模拟数据：台账详情（多节点 -> 多文件类别 + 扩展字段） ====================
+    const detailNodes = [
+      {
+        id: 'n1',
+        name: '节点 1：项目立项与可研',
+        defaultOpen: true,
+        items: [
+          {
+            rowNo: 1, category: '可行性研究报告批复', status: '已取得', statusKey: 'obtained',
+            file: '南三高速_可研批复.pdf', extraAttachment: '专家评审纪要.pdf',
+            summary: '省发改委批复总投资 12.4 亿元，建设工期 36 个月',
+            provider: '李四（前期科）', providerTime: '2026-11-26',
+            remark: '已核对文号川发改基础〔2026〕418号，纸质原件存档案室 A-03 柜。',
+            pmOpinion: '资料完整，金额与投资估算一致。', returned: false
+          },
+          {
+            rowNo: 2, category: '用地批准书', status: '空缺', statusKey: 'vacant',
+            file: '', extraAttachment: '自然资源局受理回执.pdf',
+            summary: '正式批文尚在省厅审批流程中，预计 12 月中旬下发',
+            provider: '李四（前期科）', providerTime: '2026-11-29',
+            remark: '已上传自然资源局受理回执作为佐证，请审核人查阅可选附件。',
+            pmOpinion: '上次意见：需补充自然资源局受理回执并明确预计取得时间。', returned: false
+          },
+          {
+            rowNo: 3, category: '环评批复文件', status: '已取得', statusKey: 'obtained',
+            file: '环评批复函_2026.pdf', extraAttachment: '',
+            summary: '生态环境厅已签发，无前置限制性整改项',
+            provider: '王强', providerTime: '2026-11-25', remark: '', pmOpinion: '', returned: false
+          },
+          {
+            rowNo: 4, category: '社会稳定风险评估备案', status: '已取得', statusKey: 'obtained',
+            file: '稳评备案表.pdf', extraAttachment: '',
+            summary: '低风险等级，已获属地政法委备案',
+            provider: '王强', providerTime: '2026-11-24', remark: '', pmOpinion: '', returned: false
+          },
+          {
+            rowNo: 5, category: '文物保护前置意见', status: '不涉及', statusKey: 'na',
+            file: '', extraAttachment: '',
+            summary: '线路未经过文物保护区，已出具情况说明',
+            provider: '李四（前期科）', providerTime: '2026-11-24',
+            remark: '经属地文旅局函复确认不在保护红线范围内。', pmOpinion: '', returned: false
+          }
+        ]
+      },
+      {
+        id: 'n2',
+        name: '节点 2：设计审查资料（全部正常，默认折叠）',
+        defaultOpen: false,
+        items: [
+          {
+            rowNo: 6, category: '初步设计批复', status: '已取得', statusKey: 'obtained',
+            file: '初步设计批复.pdf', extraAttachment: '',
+            summary: '省交通厅已批复，技术标准双向四车道',
+            provider: '赵敏', providerTime: '2026-11-20', remark: '', pmOpinion: '', returned: false
+          },
+          {
+            rowNo: 7, category: '地质勘察报告审查意见', status: '已取得', statusKey: 'obtained',
+            file: '地勘审查意见.pdf', extraAttachment: '',
+            summary: '审图机构出具合格审查意见书',
+            provider: '赵敏', providerTime: '2026-11-21', remark: '', pmOpinion: '', returned: false
+          },
+          {
+            rowNo: 8, category: '安全设施设计专篇', status: '已取得', statusKey: 'obtained',
+            file: '安全专篇批复.pdf', extraAttachment: '',
+            summary: '通过专家组评审并完成备案',
+            provider: '赵敏', providerTime: '2026-11-22', remark: '', pmOpinion: '', returned: false
+          },
+          {
+            rowNo: 9, category: '施工图设计文件审查', status: '已取得', statusKey: 'obtained',
+            file: '施工图审图合格证.pdf', extraAttachment: '',
+            summary: '全线一阶段施工图审查通过',
+            provider: '赵敏', providerTime: '2026-11-23', remark: '', pmOpinion: '', returned: false
+          }
+        ]
+      },
+      {
+        id: 'n3',
+        name: '节点 3：招投标与合同前置',
+        defaultOpen: true,
+        items: [
+          {
+            rowNo: 10, category: '招标代理委托协议', status: '已取得', statusKey: 'obtained',
+            file: '招标代理协议_盖章版.pdf', extraAttachment: '代理机构资质证明.pdf',
+            summary: '已补传双方签字盖章完整扫描件（二次重提）',
+            provider: '陈涛（合约部）', providerTime: '2026-12-01',
+            remark: '按 PM 上次退回意见，已补充第 8 页双方签章页并重新扫描合并。',
+            pmOpinion: '上次退回意见：第 8 页缺乙方公章，退回补正。', returned: true
+          },
+          {
+            rowNo: 11, category: '施工图预算说明', status: '空缺', statusKey: 'vacant',
+            file: '', extraAttachment: '',
+            summary: '造价咨询单位正在做最终复核，预计本周五定稿',
+            provider: '陈涛（合约部）', providerTime: '2026-12-01',
+            remark: '预算定稿前先推进前期审批，定稿后补录台账。', pmOpinion: '', returned: false
+          },
+          {
+            rowNo: 12, category: '招标方案核准表', status: '已取得', statusKey: 'obtained',
+            file: '招标方案核准表.pdf', extraAttachment: '',
+            summary: '采用公开招标方式，已获审批部门核准',
+            provider: '陈涛（合约部）', providerTime: '2026-11-27', remark: '', pmOpinion: '', returned: false
+          }
+        ]
+      }
+    ];
+
+    const flatItems = detailNodes.flatMap(n => n.items.map(it => ({ ...it, nodeName: n.name })));
+    let detailFilter = 'all';
+    const nodeOpenState = { n1: true, n2: false, n3: true };
+    let currentDrawerIdx = 0;
+
+    function setDetailFilter(type, btn) {
+      detailFilter = type;
+      document.querySelectorAll('#turn2Ai .pill').forEach(el => el.classList.remove('active'));
+      btn.classList.add('active');
+      if (type !== 'all') {
+        detailNodes.forEach(n => nodeOpenState[n.id] = true);
+      }
+      renderDetailNodes();
+    }
+
+    function toggleAllNodes(open) {
+      detailNodes.forEach(n => nodeOpenState[n.id] = open);
+      renderDetailNodes();
+    }
+
+    function toggleNode(nodeId) {
+      nodeOpenState[nodeId] = !nodeOpenState[nodeId];
+      renderDetailNodes();
+    }
+
+    function statusTagHtml(it) {
+      if (it.statusKey === 'vacant') return '<span class="tag tag-red">空缺</span>';
+      if (it.statusKey === 'na') return '<span class="tag tag-gray">不涉及</span>';
+      return '<span class="tag tag-green">已取得</span>';
+    }
+
+    function renderDetailNodes() {
+      const kw = (document.getElementById('detailSearch').value || '').trim().toLowerCase();
+      const container = document.getElementById('detailNodeList');
+
+      const htmlParts = detailNodes.map(node => {
+        const filtered = node.items.filter(it => {
+          if (detailFilter === 'vacant' && it.statusKey !== 'vacant') return false;
+          if (detailFilter === 'returned' && !it.returned) return false;
+          if (detailFilter === 'hasExtra' && !(it.remark || it.extraAttachment || it.pmOpinion)) return false;
+          if (kw && !(node.name.toLowerCase().includes(kw) || it.category.toLowerCase().includes(kw) || it.summary.toLowerCase().includes(kw))) {
+            return false;
+          }
+          return true;
+        });
+
+        if (!filtered.length) return '';
+
+        const vacantCount = filtered.filter(i => i.statusKey === 'vacant').length;
+        const retCount = filtered.filter(i => i.returned).length;
+        const isOpen = nodeOpenState[node.id];
+
+        return `
+          <div class="node-group ${isOpen ? '' : 'collapsed'}">
+            <div class="node-head" onclick="toggleNode('${node.id}')">
+              <div class="node-head-left">
+                <span class="node-arrow">▾</span>
+                <span>📁 ${node.name}</span>
+              </div>
+              <div class="node-stats">
+                <span class="tag tag-gray">共 ${filtered.length} 项</span>
+                ${vacantCount ? `<span class="tag tag-red">空缺 ${vacantCount}</span>` : ''}
+                ${retCount ? `<span class="tag tag-amber">上次退回 ${retCount}</span>` : ''}
+                ${!vacantCount && !retCount ? `<span class="tag tag-green">全部正常</span>` : ''}
+              </div>
+            </div>
+            <div class="node-body">
+              <table class="clean-table">
+                <thead>
+                  <tr>
+                    <th style="width:36px;">#</th>
+                    <th style="width:24%;">文件类别</th>
+                    <th style="width:74px;">状态</th>
+                    <th style="width:23%;">附件（点击预览）</th>
+                    <th>摘要</th>
+                    <th style="width:68px; text-align:right;">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filtered.map(it => {
+                    const rowCls = it.statusKey === 'vacant' ? 'row-danger' : (it.returned ? 'row-warn' : '');
+                    const badges = [
+                      it.returned ? '<span class="micro-badge warn">⚠️退回</span>' : '',
+                      it.extraAttachment ? '<span class="micro-badge">📎+1</span>' : '',
+                      it.remark ? '<span class="micro-badge">💬备注</span>' : ''
+                    ].join('');
+                    return `
+                      <tr class="${rowCls}">
+                        <td class="mono" style="color:var(--gray-400);">${it.rowNo}</td>
+                        <td style="font-weight:500; color:var(--gray-900);">${it.category}${badges}</td>
+                        <td>${statusTagHtml(it)}</td>
+                        <td>
+                          ${it.file
+                            ? `<a class="file-link" href="javascript:void(0)" onclick="showToast('演示：在线预览原件 ${it.file}')">📎 ${it.file}</a>`
+                            : '<span style="color:var(--gray-400);">—</span>'}
+                        </td>
+                        <td><div class="ellipsis-1" title="${it.summary}">${it.summary}</div></td>
+                        <td style="text-align:right;">
+                          <button class="btn-link" onclick="openExtraDrawer(${it.rowNo})">更多 ▸</button>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      }).filter(Boolean);
+
+      container.innerHTML = htmlParts.length
+        ? htmlParts.join('')
+        : `<div style="text-align:center; padding:24px; color:var(--gray-400); font-size:12px;">没有匹配的文件条目</div>`;
+    }
+
+    // ==================== 抽屉交互 ====================
+    function openExtraDrawer(rowNo) {
+      currentDrawerIdx = flatItems.findIndex(i => i.rowNo === rowNo);
+      if (currentDrawerIdx < 0) currentDrawerIdx = 0;
+      renderExtraDrawer();
+      document.getElementById('drawerMask').classList.add('open');
+      document.getElementById('extraDrawer').classList.add('open');
+    }
+
+    function stepDrawer(delta) {
+      const next = currentDrawerIdx + delta;
+      if (next < 0 || next >= flatItems.length) return;
+      currentDrawerIdx = next;
+      renderExtraDrawer();
+    }
+
+    function renderExtraDrawer() {
+      const it = flatItems[currentDrawerIdx];
+      document.getElementById('drawerIndexBadge').textContent = `${currentDrawerIdx + 1} / ${flatItems.length}`;
+      document.getElementById('drawerSubtitle').textContent = `${it.nodeName} · ${it.category}`;
+      document.getElementById('drawerPrevBtn').disabled = currentDrawerIdx <= 0;
+      document.getElementById('drawerNextBtn').disabled = currentDrawerIdx >= flatItems.length - 1;
+
+      document.getElementById('extraDrawerBody').innerHTML = `
+        <div class="kv-list">
+          <div class="kv-row">
+            <span class="kv-k">所属文件节点</span>
+            <div class="kv-v">${it.nodeName}</div>
+          </div>
+          <div class="kv-row">
+            <span class="kv-k">文件类别 & 状态</span>
+            <div class="kv-v" style="display:flex; align-items:center; justify-content:space-between;">
+              <strong>${it.category}</strong>
+              ${statusTagHtml(it)}
+            </div>
+          </div>
+          <div class="kv-row">
+            <span class="kv-k">主文件（点击预览原件）</span>
+            <div class="kv-v">
+              ${it.file ? `<a class="file-link" href="javascript:void(0)" onclick="showToast('演示：预览 ${it.file}')">📎 ${it.file}</a>` : '<span style="color:var(--gray-400);">未上传主文件</span>'}
+            </div>
+          </div>
+          <div class="kv-row">
+            <span class="kv-k">可选附件（佐证材料）</span>
+            <div class="kv-v">
+              ${it.extraAttachment ? `<a class="file-link" href="javascript:void(0)" onclick="showToast('演示：预览 ${it.extraAttachment}')">📎 ${it.extraAttachment}</a>` : '<span style="color:var(--gray-400);">无可选附件</span>'}
+            </div>
+          </div>
+          <div class="kv-row">
+            <span class="kv-k">完整摘要</span>
+            <div class="kv-v">${it.summary || '—'}</div>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div class="kv-row">
+              <span class="kv-k">提供人</span>
+              <div class="kv-v">${it.provider || '—'}</div>
+            </div>
+            <div class="kv-row">
+              <span class="kv-k">提供时间</span>
+              <div class="kv-v mono">${it.providerTime || '—'}</div>
+            </div>
+          </div>
+          <div class="kv-row">
+            <span class="kv-k">详细备注</span>
+            <div class="kv-v">${it.remark || '<span style="color:var(--gray-400);">无备注</span>'}</div>
+          </div>
+          ${it.pmOpinion ? `
+            <div class="kv-row">
+              <span class="kv-k">上次 PM 审核意见</span>
+              <div class="kv-v opinion">${it.pmOpinion}</div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    // ==================== 宽屏全貌抽屉（基础信息 + 可搜索文件填报 + 审批日志） ====================
+    let wideSearchKw = '';
+    let wideFilter = 'all';
+
+    function openWideDrawer() {
+      wideSearchKw = '';
+      wideFilter = 'all';
+      renderWideDrawer();
+      document.getElementById('drawerMask').classList.add('open');
+      document.getElementById('wideDrawer').classList.add('open');
+    }
+
+    function scrollWideSection(id) {
+      const el = document.getElementById(id);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function setWideFilter(type) {
+      wideFilter = type;
+      renderWideFilesArea();
+    }
+
+    function onWideSearch(val) {
+      wideSearchKw = (val || '').trim().toLowerCase();
+      renderWideFilesArea();
+    }
+
+    function renderWideDrawer() {
+      const body = document.getElementById('wideDrawerBody');
+      body.innerHTML = `
+        <!-- ① 基础信息全貌 -->
+        <section class="drawer-section" id="wideSecBase">
+          <div class="drawer-section-head">
+            <span>① 基础信息全貌</span>
+            <span class="tag tag-blue">PM审核 · 本节点最后一位</span>
+          </div>
+          <div class="meta-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
+            <div class="meta-item"><span class="meta-label">所属项目：</span><span class="meta-val">南三高速公路项目</span></div>
+            <div class="meta-item"><span class="meta-label">项目编号：</span><span class="meta-val mono">PRJ-NS-2026-014</span></div>
+            <div class="meta-item"><span class="meta-label">台账批次：</span><span class="meta-val mono">HX-2026-0089</span></div>
+            <div class="meta-item"><span class="meta-label">阶段 / 环节：</span><span class="meta-val">项目前期 / 前期配套文件</span></div>
+            <div class="meta-item"><span class="meta-label">所属部门：</span><span class="meta-val">工程前期部</span></div>
+            <div class="meta-item"><span class="meta-label">台账状态：</span><span class="meta-val" style="color:var(--blue-600);">审批中（二次重提）</span></div>
+            <div class="meta-item"><span class="meta-label">提交人：</span><span class="meta-val">系统管理员</span></div>
+            <div class="meta-item"><span class="meta-label">提交时间：</span><span class="meta-val mono">2026-12-01 14:20:08</span></div>
+            <div class="meta-item"><span class="meta-label">流程类型：</span><span class="meta-val" style="color:var(--red-600);">特殊流程（通过须选下级）</span></div>
+            <div class="meta-item"><span class="meta-label">终结权限：</span><span class="meta-val" style="color:var(--amber-600);">无（须流转下级会签）</span></div>
+            <div class="meta-item"><span class="meta-label">填报统计：</span><span class="meta-val">已取得 9 · 空缺 2 · 不涉及 1</span></div>
+            <div class="meta-item"><span class="meta-label">任务 ID：</span><span class="meta-val mono">1894512008834129921</span></div>
+          </div>
+          <div class="risk-banner" style="border-bottom:none;">
+            <span>⚠️</span>
+            <span><strong>风险提示：</strong>存在 2 项「空缺」、1 项「上次退回待复核」，且为特殊流程（通过时须在右侧抽屉指定下级审批人）。</span>
+          </div>
+        </section>
+
+        <!-- ② 文件填报信息全貌（支持独立搜索 + 筛选） -->
+        <section class="drawer-section" id="wideSecFiles">
+          <div class="drawer-section-head">
+            <span>② 文件填报信息（3 个节点 · 共 12 项）</span>
+            <span style="font-size:11px; color:var(--gray-500); font-weight:400;">展示完整字段：附件 + 提供人/时间 + 摘要/备注/上次意见</span>
+          </div>
+          <div class="filter-bar">
+            <div class="filter-left">
+              <input
+                type="text"
+                class="search-input"
+                id="wideSearchInput"
+                style="width:240px;"
+                placeholder="🔍 搜索节点 / 类别 / 文件名 / 提供人 / 摘要..."
+                oninput="onWideSearch(this.value)"
+              />
+              <button class="pill active" id="widePillAll" onclick="setWideFilter('all')">全部 12</button>
+              <button class="pill danger" id="widePillVacant" onclick="setWideFilter('vacant')">空缺 2</button>
+              <button class="pill warn" id="widePillRet" onclick="setWideFilter('returned')">上次退回 1</button>
+              <button class="pill" id="widePillExtra" onclick="setWideFilter('hasExtra')">有备注/附件 4</button>
+            </div>
+            <span id="wideMatchCount" style="font-size:12px; color:var(--gray-500);">共 12 项</span>
+          </div>
+          <div id="wideFilesContainer" style="padding:12px 14px;"></div>
+        </section>
+
+        <!-- ③ 审批日志全貌 -->
+        <section class="drawer-section" id="wideSecLogs" style="margin-bottom:4px;">
+          <div class="drawer-section-head">
+            <span>③ 审批日志与流程链路</span>
+            <span class="tag tag-gray">共 3 条留痕</span>
+          </div>
+          <div style="padding:12px 14px; display:flex; flex-direction:column; gap:12px; font-size:12px;">
+            <div class="chain-row">
+              <span style="color:var(--gray-500); font-weight:500;">当前流程链：</span>
+              <span class="chain-step done">✓ 发起人 · 系统管理员</span>
+              <span style="color:var(--gray-300);">→</span>
+              <span class="chain-step current">● PM审核 · 当前节点</span>
+              <span style="color:var(--gray-300);">→</span>
+              <span class="chain-step">下级部门会签（通过时指定）</span>
+            </div>
+            <table class="clean-table" style="border:1px solid var(--gray-100); border-radius:8px; overflow:hidden;">
+              <thead>
+                <tr>
+                  <th style="width:130px;">时间</th>
+                  <th style="width:110px;">审批节点</th>
+                  <th style="width:110px;">处理人</th>
+                  <th style="width:90px;">结论</th>
+                  <th>审批意见 / 说明</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="mono" style="color:var(--gray-500);">2026-12-01 14:20</td>
+                  <td>发起人重提</td>
+                  <td style="font-weight:500;">系统管理员</td>
+                  <td><span class="tag tag-blue">重新提交</span></td>
+                  <td>已补传招标代理委托协议盖章扫描件，用地批准书附自然资源局受理回执。</td>
+                </tr>
+                <tr>
+                  <td class="mono" style="color:var(--gray-500);">2026-11-29 17:05</td>
+                  <td>PM审核</td>
+                  <td style="font-weight:500;">张伟（PM）</td>
+                  <td><span class="tag tag-amber">部分通过</span></td>
+                  <td>第 10 项「招标代理委托协议」第 8 页缺乙方公章，退回补正；第 2 项需补受理回执。</td>
+                </tr>
+                <tr>
+                  <td class="mono" style="color:var(--gray-500);">2026-11-28 09:42</td>
+                  <td>发起申报</td>
+                  <td style="font-weight:500;">系统管理员</td>
+                  <td><span class="tag tag-green">首次提交</span></td>
+                  <td>提交南三高速公路项目前期配套文件台账备案申请。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      `;
+      renderWideFilesArea();
+    }
+
+    function renderWideFilesArea() {
+      const pillMap = { all: 'widePillAll', vacant: 'widePillVacant', returned: 'widePillRet', hasExtra: 'widePillExtra' };
+      Object.entries(pillMap).forEach(([k, id]) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('active', wideFilter === k);
+      });
+
+      let matchedTotal = 0;
+      const html = detailNodes.map(n => {
+        const items = n.items.filter(it => {
+          if (wideFilter === 'vacant' && it.statusKey !== 'vacant') return false;
+          if (wideFilter === 'returned' && !it.returned) return false;
+          if (wideFilter === 'hasExtra' && !(it.remark || it.extraAttachment || it.pmOpinion)) return false;
+          if (wideSearchKw) {
+            const hay = `${n.name} ${it.category} ${it.file} ${it.extraAttachment} ${it.provider} ${it.summary} ${it.remark}`.toLowerCase();
+            if (!hay.includes(wideSearchKw)) return false;
+          }
+          return true;
+        });
+        if (!items.length) return '';
+        matchedTotal += items.length;
+        return `
+          <div style="margin-bottom:14px;">
+            <div style="font-size:12px; font-weight:600; color:var(--gray-900); margin-bottom:6px; display:flex; align-items:center; justify-content:space-between;">
+              <span>📁 ${n.name}</span>
+              <span style="color:var(--gray-400); font-weight:400;">命中 ${items.length} 项</span>
+            </div>
+            <div style="border:1px solid var(--gray-200); border-radius:8px; overflow:hidden;">
+              <table class="clean-table">
+                <thead>
+                  <tr>
+                    <th style="width:34px;">#</th>
+                    <th style="width:20%;">文件类别</th>
+                    <th style="width:68px;">状态</th>
+                    <th style="width:22%;">主文件 / 可选附件</th>
+                    <th style="width:110px;">提供人 / 时间</th>
+                    <th>摘要 / 备注 / 上次意见</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${items.map(it => `
+                    <tr class="${it.statusKey==='vacant'?'row-danger':(it.returned?'row-warn':'')}">
+                      <td class="mono" style="color:var(--gray-400);">${it.rowNo}</td>
+                      <td style="font-weight:500;">${it.category}${it.returned ? '<span class="micro-badge warn">⚠️退回</span>' : ''}</td>
+                      <td>${statusTagHtml(it)}</td>
+                      <td>
+                        <div>${it.file ? `<a class="file-link" href="javascript:void(0)" onclick="showToast('演示：预览 ${it.file}')">📎 ${it.file}</a>` : '—'}</div>
+                        ${it.extraAttachment ? `<div style="font-size:11px; color:var(--blue-600); margin-top:2px;">+ ${it.extraAttachment}</div>` : ''}
+                      </td>
+                      <td style="white-space:nowrap;">
+                        <div>${it.provider}</div>
+                        <div class="mono" style="font-size:11px; color:var(--gray-400);">${it.providerTime}</div>
+                      </td>
+                      <td>
+                        <div>${it.summary}</div>
+                        ${it.remark ? `<div style="font-size:11px; color:var(--gray-500); margin-top:2px;">💬 备注：${it.remark}</div>` : ''}
+                        ${it.pmOpinion ? `<div style="font-size:11px; color:var(--blue-600); margin-top:2px;">🧾 ${it.pmOpinion}</div>` : ''}
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      }).filter(Boolean).join('');
+
+      document.getElementById('wideMatchCount').textContent = `匹配 ${matchedTotal} / ${flatItems.length} 项`;
+      document.getElementById('wideFilesContainer').innerHTML = html ||
+        `<div style="text-align:center; padding:24px; color:var(--gray-400); font-size:12px;">没有匹配的文件填报条目</div>`;
+    }
+
+    // ==================== 右侧选人抽屉（选择下级审批人） ====================
+    const approverDirectory = [
+      { id: 'u1', name: '王总', title: '分管副总', dept: '公司领导', common: true },
+      { id: 'u2', name: '李经理', title: '法务风控部经理', dept: '法务风控部', common: true },
+      { id: 'u3', name: '周总监', title: '工程管理部总监', dept: '工程管理部', common: true },
+      { id: 'u4', name: '刘总', title: '总工程师', dept: '公司领导', common: false },
+      { id: 'u5', name: '陈法务', title: '高级合规专员', dept: '法务风控部', common: false },
+      { id: 'u6', name: '孙工', title: '造价主管', dept: '工程管理部', common: false },
+      { id: 'u7', name: '钱经理', title: '财务资产部经理', dept: '财务资产部', common: false }
+    ];
+    let selectedApproverIds = ['u1', 'u2'];
+    let draftApproverIds = [...selectedApproverIds];
+    let activeApproverDept = '常用推荐';
+
+    function renderSelectedApproverTags() {
+      const box = document.getElementById('selectedApproverTags');
+      if (!selectedApproverIds.length) {
+        box.innerHTML = `<span style="color:var(--red-600);">暂未选择（特殊流程必选）</span>`;
+        return;
+      }
+      box.innerHTML = selectedApproverIds.map(id => {
+        const u = approverDirectory.find(x => x.id === id);
+        if (!u) return '';
+        return `<span class="tag tag-blue">${u.dept} · ${u.name} <button style="margin-left:3px; font-size:11px; color:var(--blue-700);" onclick="removeApprover('${u.id}')">✕</button></span>`;
+      }).join('');
+    }
+
+    function removeApprover(id) {
+      selectedApproverIds = selectedApproverIds.filter(x => x !== id);
+      renderSelectedApproverTags();
+    }
+
+    function openApproverDrawer() {
+      draftApproverIds = [...selectedApproverIds];
+      activeApproverDept = '常用推荐';
+      document.getElementById('approverSearch').value = '';
+      renderApproverDrawer();
+      document.getElementById('drawerMask').classList.add('open');
+      document.getElementById('approverDrawer').classList.add('open');
+    }
+
+    function setApproverDept(dept) {
+      activeApproverDept = dept;
+      renderApproverDrawer();
+    }
+
+    function toggleDraftApprover(id) {
+      if (draftApproverIds.includes(id)) {
+        draftApproverIds = draftApproverIds.filter(x => x !== id);
+      } else {
+        draftApproverIds.push(id);
+      }
+      renderApproverDrawer();
+    }
+
+    function renderApproverDrawer() {
+      const kw = (document.getElementById('approverSearch').value || '').trim().toLowerCase();
+      const depts = ['常用推荐', '全部部门', '公司领导', '法务风控部', '工程管理部', '财务资产部'];
+      document.getElementById('approverDeptTabs').innerHTML = depts.map(d =>
+        `<button class="pill ${activeApproverDept === d ? 'active' : ''}" onclick="setApproverDept('${d}')">${d}</button>`
+      ).join('');
+
+      const list = approverDirectory.filter(u => {
+        if (kw) {
+          return `${u.name} ${u.title} ${u.dept}`.toLowerCase().includes(kw);
+        }
+        if (activeApproverDept === '常用推荐') return u.common;
+        if (activeApproverDept === '全部部门') return true;
+        return u.dept === activeApproverDept;
+      });
+
+      document.getElementById('approverListContainer').innerHTML = list.length
+        ? list.map(u => {
+            const checked = draftApproverIds.includes(u.id);
+            return `
+              <div class="person-item ${checked ? 'checked' : ''}" onclick="toggleDraftApprover('${u.id}')">
+                <div style="display:flex; align-items:center; gap:10px;">
+                  <div class="person-avatar">${u.name.slice(0, 1)}</div>
+                  <div>
+                    <div style="font-size:13px; font-weight:600; color:var(--gray-900);">${u.name} <span style="font-weight:400; color:var(--gray-500); font-size:12px;">· ${u.title}</span></div>
+                    <div style="font-size:11px; color:var(--gray-400);">${u.dept}${u.common ? ' · 常用审批人' : ''}</div>
+                  </div>
+                </div>
+                <input type="checkbox" ${checked ? 'checked' : ''} style="width:16px; height:16px; accent-color:var(--blue-600); pointer-events:none;" />
+              </div>
+            `;
+          }).join('')
+        : `<div style="text-align:center; padding:24px; color:var(--gray-400); font-size:12px;">未找到匹配的审批人</div>`;
+
+      document.getElementById('drawerSelectedApprovers').innerHTML = draftApproverIds.length
+        ? draftApproverIds.map(id => {
+            const u = approverDirectory.find(x => x.id === id);
+            return `<span class="tag tag-blue">${u.name} <button style="margin-left:3px;" onclick="event.stopPropagation(); toggleDraftApprover('${u.id}')">✕</button></span>`;
+          }).join('')
+        : `<span style="color:var(--gray-400);">未选择</span>`;
+      document.getElementById('confirmApproverBtn').textContent = `确认选择（${draftApproverIds.length} 人）`;
+    }
+
+    function confirmApproverSelection() {
+      selectedApproverIds = [...draftApproverIds];
+      renderSelectedApproverTags();
+      closeDrawers();
+      showToast(`已更新下级审批人：共 ${selectedApproverIds.length} 位`);
+    }
+
+    // ==================== 右侧浮窗抽屉：部分通过逐条判定（审核状态 + 项目经理意见） ====================
+    const partialState = {};
+    flatItems.forEach(it => {
+      // 预置 2 条典型退回/空缺演示态，方便用户一打开就看到效果
+      const isInitReject = it.rowNo === 2 || it.rowNo === 11;
+      partialState[it.rowNo] = {
+        pass: !isInitReject,
+        opinion: it.rowNo === 2
+          ? '请补充省自然资源厅受理编号及明确办结节点后再重提。'
+          : (it.rowNo === 11 ? '施工图预算说明尚未定稿，暂退回待定稿后补齐。' : '')
+      };
+    });
+    let partialFilter = 'all';
+
+    function openPartialDrawer() {
+      partialFilter = 'all';
+      document.getElementById('partialSearch').value = '';
+      document.querySelectorAll('#partialDrawer .pill').forEach((el, idx) => el.classList.toggle('active', idx === 0));
+      renderPartialDrawerBody();
+      document.getElementById('drawerMask').classList.add('open');
+      document.getElementById('partialDrawer').classList.add('open');
+    }
+
+    function setPartialFilter(type, btn) {
+      partialFilter = type;
+      document.querySelectorAll('#partialDrawer .pill').forEach(el => el.classList.remove('active'));
+      btn.classList.add('active');
+      renderPartialDrawerBody();
+    }
+
+    function setRowJudge(rowNo, isPass) {
+      partialState[rowNo].pass = isPass;
+      renderPartialDrawerBody();
+      updatePartialSummaryBar();
+    }
+
+    function setRowOpinion(rowNo, val) {
+      partialState[rowNo].opinion = val;
+      updatePartialValidationTip();
+    }
+
+    function getPartialStats() {
+      let passCount = 0, rejectCount = 0, missingOpinion = 0;
+      flatItems.forEach(it => {
+        const st = partialState[it.rowNo];
+        if (st.pass) {
+          passCount++;
+          if ((it.statusKey === 'vacant' || it.statusKey === 'na') && !st.opinion.trim()) {
+            missingOpinion++;
+          }
+        } else {
+          rejectCount++;
+          if (!st.opinion.trim()) missingOpinion++;
+        }
+      });
+      return { passCount, rejectCount, missingOpinion };
+    }
+
+    function updatePartialValidationTip() {
+      const { passCount, rejectCount, missingOpinion } = getPartialStats();
+      document.getElementById('partialDrawerStats').innerHTML =
+        `<span style="color:var(--green-600);">通过 ${passCount} 条</span> <span style="color:var(--gray-300);">｜</span> <span style="color:var(--red-600);">退回 ${rejectCount} 条</span>`;
+      const tip = document.getElementById('partialValidateTip');
+      if (rejectCount === 0) {
+        tip.innerHTML = `<span style="color:var(--amber-600);">⚠️ 提示：当前未勾选任何「退回」项（若全部通过建议直接选“审批通过”）</span>`;
+      } else if (missingOpinion > 0) {
+        tip.innerHTML = `<span style="color:var(--red-600);">⚠️ 还有 ${missingOpinion} 条必填项未填写项目经理意见</span>`;
+      } else {
+        tip.innerHTML = `<span style="color:var(--green-600);">✓ 校验通过：所有退回项及空缺/不涉及项均已填写意见</span>`;
+      }
+    }
+
+    function updatePartialSummaryBar() {
+      const { passCount, rejectCount } = getPartialStats();
+      const rejectNames = flatItems.filter(it => !partialState[it.rowNo].pass).map(it => `#${it.rowNo} ${it.category}`);
+      document.getElementById('partialSummaryText').textContent =
+        `通过 ${passCount} 条 · 退回 ${rejectCount} 条` + (rejectNames.length ? `（退回：${rejectNames.join('、')}）` : '');
+    }
+
+    function renderPartialDrawerBody() {
+      const kw = (document.getElementById('partialSearch').value || '').trim().toLowerCase();
+      const body = document.getElementById('partialDrawerBody');
+
+      const html = detailNodes.map(n => {
+        const items = n.items.filter(it => {
+          const st = partialState[it.rowNo];
+          if (partialFilter === 'reject' && st.pass) return false;
+          if (partialFilter === 'vacant' && it.statusKey !== 'vacant') return false;
+          if (kw && !`${n.name} ${it.category} ${it.summary}`.toLowerCase().includes(kw)) return false;
+          return true;
+        });
+        if (!items.length) return '';
+
+        return `
+          <div style="margin-bottom:16px;">
+            <div style="font-size:13px; font-weight:600; color:var(--gray-900); margin-bottom:8px;">📁 ${n.name}</div>
+            <div style="border:1px solid var(--gray-200); border-radius:10px; overflow:hidden;">
+              <table class="clean-table">
+                <thead>
+                  <tr>
+                    <th style="width:34px;">#</th>
+                    <th style="width:20%;">文件类别</th>
+                    <th style="width:66px;">填报状态</th>
+                    <th style="width:17%;">附件 / 摘要</th>
+                    <th style="width:128px;">审核状态（PM）</th>
+                    <th>项目经理意见</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${items.map(it => {
+                    const st = partialState[it.rowNo];
+                    const needReq = !st.pass || it.statusKey === 'vacant' || it.statusKey === 'na';
+                    const inputCls = !st.pass ? 'pm-input req-danger' : (needReq ? 'pm-input req-warn' : 'pm-input');
+                    const ph = !st.pass
+                      ? '必填：请说明退回原因与补正要求...'
+                      : (needReq ? '必填：空缺/不涉及行同意原因...' : '默认：资料已复核，通过（可覆盖）');
+                    return `
+                      <tr class="${!st.pass ? 'row-danger' : ''}">
+                        <td class="mono" style="color:var(--gray-400);">${it.rowNo}</td>
+                        <td style="font-weight:500; color:var(--gray-900);">${it.category}</td>
+                        <td>${statusTagHtml(it)}</td>
+                        <td>
+                          <div>${it.file ? `<a class="file-link" href="javascript:void(0)" onclick="showToast('演示：预览 ${it.file}')">📎 ${it.file}</a>` : '<span style="color:var(--gray-400);">无主文件</span>'}</div>
+                          <div style="font-size:11px; color:var(--gray-500); margin-top:2px;" title="${it.summary}">${it.summary.slice(0, 18)}${it.summary.length > 18 ? '…' : ''}</div>
+                        </td>
+                        <td>
+                          <div class="judge-switch">
+                            <button class="judge-btn ${st.pass ? 'pass-active' : ''}" onclick="setRowJudge(${it.rowNo}, true)">✓ 通过</button>
+                            <button class="judge-btn ${!st.pass ? 'reject-active' : ''}" onclick="setRowJudge(${it.rowNo}, false)">✕ 退回</button>
+                          </div>
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            class="${inputCls}"
+                            value="${st.opinion.replace(/"/g, '&quot;')}"
+                            placeholder="${ph}"
+                            oninput="setRowOpinion(${it.rowNo}, this.value)"
+                          />
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      }).filter(Boolean).join('');
+
+      body.innerHTML = html || `<div style="text-align:center; padding:28px; color:var(--gray-400); font-size:12px;">没有匹配的文件类别</div>`;
+      updatePartialValidationTip();
+    }
+
+    function confirmPartialDecisions() {
+      const { passCount, rejectCount, missingOpinion } = getPartialStats();
+      if (missingOpinion > 0) {
+        showToast(`还有 ${missingOpinion} 条退回/空缺项未填写项目经理意见，请补齐`);
+        return;
+      }
+      updatePartialSummaryBar();
+      const rejectSummary = flatItems
+        .filter(it => !partialState[it.rowNo].pass)
+        .map(it => `#${it.rowNo} ${it.category}（${partialState[it.rowNo].opinion}）`)
+        .join('；');
+      document.getElementById('overallOpinionInput').value =
+        `部分通过（通过 ${passCount} 条，退回 ${rejectCount} 条）：${rejectSummary || '无退回项'}`;
+      closeDrawers();
+      showToast(`已回填逐条判定：通过 ${passCount} 条，退回 ${rejectCount} 条`);
+    }
+
+    function closeDrawers() {
+      document.getElementById('drawerMask').classList.remove('open');
+      document.getElementById('extraDrawer').classList.remove('open');
+      document.getElementById('wideDrawer').classList.remove('open');
+      document.getElementById('approverDrawer').classList.remove('open');
+      document.getElementById('partialDrawer').classList.remove('open');
+    }
+
+    // ==================== 详情卡局部展开 ====================
+    function toggleExtraMeta() {
+      const box = document.getElementById('extraMetaBox');
+      const btn = document.getElementById('toggleMetaBtn');
+      const hidden = box.classList.toggle('hidden');
+      btn.textContent = hidden ? '展开更多基本信息 ▾' : '收起更多基本信息 ▴';
+    }
+
+    function toggleMoreTrace() {
+      const box = document.getElementById('moreTraceBox');
+      const btn = document.getElementById('toggleTraceBtn');
+      const hidden = box.classList.toggle('hidden');
+      btn.textContent = hidden ? '展开全部审批轨迹（共 3 条）▾' : '收起历史审批轨迹 ▴';
+    }
+
+    // ==================== 底部 HITL 工作台切换 ====================
+    function openReviewWorkbench() {
+      document.getElementById('normalComposer').classList.add('hidden');
+      document.getElementById('hitlMini').classList.add('hidden');
+      document.getElementById('hitlWorkbench').classList.remove('hidden');
+      setActiveTab(3);
+    }
+
+    function collapseHitl(mini) {
+      document.getElementById('hitlWorkbench').classList.toggle('hidden', mini);
+      document.getElementById('hitlMini').classList.toggle('hidden', !mini);
+    }
+
+    function closeHitl() {
+      document.getElementById('hitlWorkbench').classList.add('hidden');
+      document.getElementById('hitlMini').classList.add('hidden');
+      document.getElementById('normalComposer').classList.remove('hidden');
+      setActiveTab(2);
+    }
+
+    function selectAction(action, el) {
+      document.querySelectorAll('#actionRadios .radio-opt').forEach(o => o.classList.remove('selected'));
+      el.classList.add('selected');
+      document.getElementById('coauditRow').classList.toggle('hidden', action !== 'approve');
+      document.getElementById('partialSummaryRow').classList.toggle('hidden', action !== 'partial');
+      if (action === 'partial') {
+        updatePartialSummaryBar();
+        openPartialDrawer();
+      } else if (action === 'reject') {
+        document.getElementById('overallOpinionInput').value = '';
+        document.getElementById('overallOpinionInput').placeholder = '必填：请写明驳回原因及整改要求（将退回发起人重提）...';
+      } else {
+        document.getElementById('overallOpinionInput').value =
+          '资料已复核，用地批准书已附自然资源局受理回执，招标代理协议已补齐盖章页，同意通过并提交下级会签。';
+      }
+    }
+
+    function submitReviewDemo() {
+      showToast('演示：审核参数已收齐，下一步将拉起 L3 红色终签授权卡确认执行');
+    }
+
+    // ==================== 场景快速跳转与对话演示 ====================
+    function setActiveTab(step) {
+      [1, 2, 3].forEach(i => {
+        document.getElementById(`tabStep${i}`).classList.toggle('active', i === step);
+      });
+    }
+
+    function jumpToStep(step) {
+      setActiveTab(step);
+      const scroller = document.getElementById('chatScroll');
+      if (step === 1) {
+        closeHitl();
+        setActiveTab(1);
+        scroller.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (step === 2) {
+        closeHitl();
+        setActiveTab(2);
+        document.getElementById('turn2User').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else if (step === 3) {
+        document.getElementById('turn2Ai').scrollIntoView({ behavior: 'smooth', block: 'end' });
+        openReviewWorkbench();
+      }
+    }
+
+    function viewTaskDetail(taskName) {
+      document.getElementById('turn2UserText').textContent = `查看详情：${taskName}`;
+      showToast(`已定位任务：${taskName}（先在正文核对明细，不强行弹窗）`);
+      jumpToStep(2);
+    }
+
+    function sendDemoChat() {
+      const inp = document.getElementById('chatInput');
+      const val = inp.value.trim();
+      if (!val) return;
+      showToast(`非阻塞对话已发送：「${val}」（不影响上方卡片浏览）`);
+      inp.value = '';
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+    }
+
+    // 初始化渲染
+    renderTodoTable();
+    renderDetailNodes();
+    renderSelectedApproverTags();
+    updatePartialSummaryBar();
+  </script>
+</body>
+</html>

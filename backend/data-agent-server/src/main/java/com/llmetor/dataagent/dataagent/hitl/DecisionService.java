@@ -33,6 +33,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 一期 HITL 核心决策单与会话级授权服务：
@@ -55,6 +57,8 @@ public class DecisionService {
     private final ConfirmTokenService confirmTokenService;
     private final HitlProperties properties;
     private final DecisionAwaitRegistry awaitRegistry;
+    /** 表单挂起期间对话轮次预填命中标记（decisionId → 本轮是否调用过 prefill_fill_form） */
+    private final ConcurrentHashMap<String, AtomicBoolean> turnPrefillWatch = new ConcurrentHashMap<>();
 
     public DecisionService(DataSource dataSource,
                            ObjectMapper objectMapper,
@@ -148,6 +152,10 @@ public class DecisionService {
         }
     }
 
+    public HitlProperties getProperties() {
+        return properties;
+    }
+
     /** 是否启用 HITL（支持按工具粒度灰度） */
     public boolean isHitlEnabled(String toolName) {
         if (!properties.isEnabled()) {
@@ -239,17 +247,20 @@ public class DecisionService {
         return new CreateResult(entity, card, false, null);
     }
 
-    /** 二期/三期 HITL：进入 60s 在线原地等待（进入前预落盘 PauseState） */
+    /** 二期/三期 HITL：进入在线原地等待（进入前预落盘 PauseState，默认对齐最长 30 分钟有效期） */
     public DecisionAwaitRegistry.AwaitResult awaitDecision(String decisionId) {
         return awaitDecision(decisionId, true);
     }
 
-    /** 三期 HITL：支持轻量短等待（QUESTION 类型传 savePrePark=false，超时不挂起整个会话） */
+    /** 三期 HITL：savePrePark=true 走长窗口在线等待（默认 1800s）；savePrePark=false（可选澄清）走轻量软等待（默认 60s） */
     public DecisionAwaitRegistry.AwaitResult awaitDecision(String decisionId, boolean savePrePark) {
         if (savePrePark) {
             ToolExecutionContext.savePreParkState(decisionId);
         }
-        return awaitRegistry.registerAndAwait(decisionId, properties.getInlineAwaitSeconds(), this::findById);
+        long timeoutSec = savePrePark
+                ? properties.getInlineAwaitSeconds()
+                : Math.min(properties.getInlineAwaitSeconds(), properties.getSoftAwaitSeconds());
+        return awaitRegistry.registerAndAwait(decisionId, timeoutSec, this::findById);
     }
 
     /** 三期 HITL：收集型问答 60s 超时软收尾（不卡死会话，发 HITL_WITHDRAWN） */
@@ -407,11 +418,21 @@ public class DecisionService {
     private static void validateOptionForType(String type, String option) {
         String t = StringUtils.hasText(type) ? type.trim().toUpperCase() : TYPE_PERMISSION;
         boolean valid = switch (t) {
-            case TYPE_QUESTION -> OPTION_SUBMIT_ANSWERS.equals(option) || OPTION_SKIP_QUESTION.equals(option);
+            case TYPE_QUESTION -> OPTION_SUBMIT_ANSWERS.equals(option)
+                    || OPTION_SKIP_QUESTION.equals(option)
+                    || OPTION_ABORTED.equals(option);
             case TYPE_VERIFY_OUTCOME -> OPTION_CONFIRMED_SUCCEEDED.equals(option)
                     || OPTION_CONFIRMED_NOT_APPLIED.equals(option)
                     || OPTION_ABORTED.equals(option);
             case TYPE_PLAN_CONFIRM -> OPTION_APPROVE_PLAN.equals(option) || OPTION_REVISE_PLAN.equals(option);
+            case TYPE_FILL_LOCATOR -> OPTION_CONFIRM_LOCATOR.equals(option) || OPTION_CANCEL_LOCATOR.equals(option);
+            case TYPE_FILL_NODE -> OPTION_SELECT_NODE.equals(option)
+                    || OPTION_CHANGE_LOCATOR.equals(option)
+                    || OPTION_SUBMIT_REVIEW_INTENT.equals(option)
+                    || OPTION_STOP_FILL.equals(option);
+            case TYPE_FILL_FORM -> OPTION_SUBMIT_FILL_FORM.equals(option) || OPTION_CANCEL_FILL_FORM.equals(option);
+            case TYPE_REVIEW_WORKBENCH -> OPTION_SUBMIT_REVIEW_DECISION.equals(option)
+                    || OPTION_CANCEL_REVIEW.equals(option);
             default -> OPTION_ALLOW_ONCE.equals(option) || OPTION_ALLOW_SESSION.equals(option)
                     || OPTION_REJECTED.equals(option) || OPTION_REJECT_ALL.equals(option);
         };
@@ -423,11 +444,21 @@ public class DecisionService {
 
     private static String resolveTargetStatus(String type, String option) {
         return switch (option) {
-            case OPTION_SUBMIT_ANSWERS -> STATUS_ANSWERED;
+            case OPTION_SUBMIT_ANSWERS,
+                 OPTION_CONFIRM_LOCATOR,
+                 OPTION_SELECT_NODE,
+                 OPTION_CHANGE_LOCATOR,
+                 OPTION_SUBMIT_REVIEW_INTENT,
+                 OPTION_SUBMIT_FILL_FORM,
+                 OPTION_SUBMIT_REVIEW_DECISION -> STATUS_ANSWERED;
             case OPTION_SKIP_QUESTION -> STATUS_SKIPPED;
             case OPTION_CONFIRMED_SUCCEEDED -> STATUS_CONFIRMED_SUCCEEDED;
             case OPTION_CONFIRMED_NOT_APPLIED -> STATUS_CONFIRMED_NOT_APPLIED;
-            case OPTION_ABORTED -> STATUS_ABORTED;
+            case OPTION_ABORTED,
+                 OPTION_CANCEL_LOCATOR,
+                 OPTION_STOP_FILL,
+                 OPTION_CANCEL_FILL_FORM,
+                 OPTION_CANCEL_REVIEW -> STATUS_ABORTED;
             case OPTION_REVISE_PLAN -> STATUS_REVISED;
             case OPTION_REJECTED, OPTION_REJECT_ALL -> STATUS_REJECTED;
             default -> STATUS_APPROVED;
@@ -437,7 +468,7 @@ public class DecisionService {
     private static DecisionAwaitRegistry.AwaitResult buildAwaitResult(
             String targetStatus, String option, String userWords, String grantId, String answerJsonStr) {
         return switch (targetStatus) {
-            case STATUS_ANSWERED -> DecisionAwaitRegistry.AwaitResult.answered(answerJsonStr);
+            case STATUS_ANSWERED -> DecisionAwaitRegistry.AwaitResult.answered(option, answerJsonStr);
             case STATUS_SKIPPED -> DecisionAwaitRegistry.AwaitResult.skipped();
             case STATUS_CONFIRMED_SUCCEEDED -> DecisionAwaitRegistry.AwaitResult.confirmedSucceeded();
             case STATUS_CONFIRMED_NOT_APPLIED -> DecisionAwaitRegistry.AwaitResult.confirmedNotApplied();
@@ -446,6 +477,62 @@ public class DecisionService {
             case STATUS_REJECTED -> DecisionAwaitRegistry.AwaitResult.rejected(option, userWords);
             default -> DecisionAwaitRegistry.AwaitResult.approved(option, grantId);
         };
+    }
+
+    /** 填报表单提交前校验结果（支持 commandId 幂等短回路） */
+    public record FillFormPrecheck(boolean idempotentHit, DecideResponse idempotentResponse, DecisionEntity entity) {
+    }
+
+    /**
+     * 表单直写入库前校验（归属、类型、幂等键、过期、状态与乐观锁），不修改状态。
+     */
+    public FillFormPrecheck precheckFillFormSubmit(String decisionId, long currentUserId,
+                                                   String commandId, Integer revision) {
+        DecisionEntity entity = findById(decisionId);
+        if (entity == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "填报表单决策单不存在: " + decisionId);
+        }
+        if (entity.ownerUserId() != currentUserId) {
+            log.warn("[hitl] 越权提交填报表单拦截: decisionId={}, owner={}, actor={}",
+                    decisionId, entity.ownerUserId(), currentUserId);
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权操作他人的填报表单");
+        }
+        if (!TYPE_FILL_FORM.equals(entity.type())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "决策单类型不是 FILL_FORM: " + entity.type());
+        }
+        if (StringUtils.hasText(commandId) && commandId.equals(entity.commandId())) {
+            String prevMode = StringUtils.hasText(entity.resolutionMode())
+                    ? entity.resolutionMode() : MODE_NEED_RESUME;
+            return new FillFormPrecheck(true, buildDecideResponse(entity, prevMode), entity);
+        }
+        LocalDateTime now = LocalDateTime.now();
+        if (entity.expiresAt() != null && now.isAfter(entity.expiresAt())) {
+            if (STATUS_PENDING.equals(entity.status())) {
+                jdbc.update("UPDATE agentx_decision SET status = ?, revision = revision + 1 "
+                                + "WHERE decision_id = ? AND status = ?",
+                        STATUS_EXPIRED, decisionId, STATUS_PENDING);
+            }
+            throw new ResponseStatusException(HttpStatus.GONE, "EXPIRED: 该填报表单已过期，请重新打开");
+        }
+        if (!STATUS_PENDING.equals(entity.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该填报表单当前状态不可提交（" + entity.status() + "），请刷新页面");
+        }
+        int expectedRev = revision != null ? revision : entity.revision();
+        if (expectedRev != entity.revision()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "表单版本已变更，请刷新后重试");
+        }
+        return new FillFormPrecheck(false, null, entity);
+    }
+
+    /**
+     * 主后端暂存成功后，将 FILL_FORM 决策单原子置为 ANSWERED 并唤醒等待线程。
+     */
+    public DecideResponse completeFillForm(String decisionId, long currentUserId, String currentUserName,
+                                           String clientIp, String commandId, Integer revision,
+                                           Map<String, Object> submitResult) {
+        return decide(decisionId, currentUserId, currentUserName, clientIp,
+                new DecideRequest(OPTION_SUBMIT_FILL_FORM, revision, commandId, null, submitResult));
     }
 
     /**
@@ -506,31 +593,268 @@ public class DecisionService {
      * 用户发新消息 TakeOver：将该会话下尚未处理的 PENDING 决策单置为 SUPERSEDED。
      */
     public List<HitlCardPayload> markSuperseded(String conversationId, long userId) {
+        return markSupersededInternal(conversationId, userId, false);
+    }
+
+    /**
+     * TakeOver 时保留活跃中的 FILL_FORM（支持表单打开期间对话补充 prefill_fill_form）
+     * 与 REVIEW_WORKBENCH（支持审核工作台打开期间对话协同 prefill_review_workbench），仅取代其他旧单。
+     */
+    public List<HitlCardPayload> markSupersededExceptFillForm(String conversationId, long userId) {
+        return markSupersededInternal(conversationId, userId, true);
+    }
+
+    private List<HitlCardPayload> markSupersededInternal(String conversationId, long userId, boolean keepInteractiveCards) {
         if (!StringUtils.hasText(conversationId)) {
             return List.of();
         }
+        String whereExtra = keepInteractiveCards ? " AND type NOT IN ('FILL_FORM', 'REVIEW_WORKBENCH')" : "";
         List<DecisionEntity> pending = jdbc.query(
-                "SELECT * FROM agentx_decision WHERE conversation_id = ? AND owner_user_id = ? AND status = ?",
+                "SELECT * FROM agentx_decision WHERE conversation_id = ? AND owner_user_id = ? AND status = ?" + whereExtra,
                 DECISION_ROW_MAPPER, conversationId, userId, STATUS_PENDING);
         if (pending.isEmpty()) {
             return List.of();
         }
         int rows = jdbc.update(
                 "UPDATE agentx_decision SET status = ?, revision = revision + 1 "
-                        + "WHERE conversation_id = ? AND owner_user_id = ? AND status = ?",
+                        + "WHERE conversation_id = ? AND owner_user_id = ? AND status = ?" + whereExtra,
                 STATUS_SUPERSEDED, conversationId, userId, STATUS_PENDING);
-        log.info("[hitl] 新消息顶掉旧审批单: convId={}, userId={}, count={}", conversationId, userId, rows);
+        log.info("[hitl] 新消息顶掉旧审批单: convId={}, userId={}, keepInteractiveCards={}, count={}",
+                conversationId, userId, keepInteractiveCards, rows);
         return pending.stream().map(e -> {
             awaitRegistry.tryComplete(e.decisionId(), DecisionAwaitRegistry.AwaitResult.superseded());
-            DecisionEntity updated = new DecisionEntity(
-                    e.decisionId(), e.conversationId(), e.sessionId(), e.toolCallId(), e.agentCode(),
-                    e.ownerUserId(), e.type(), STATUS_SUPERSEDED, e.revision() + 1, e.toolName(),
-                    e.scopeKey(), e.actionSummary(), e.payloadJson(), e.payloadHash(), e.optionsJson(),
-                    e.decisionOption(), e.answerJson(), e.userWords(), e.grantId(), e.answeredBy(),
-                    e.answeredByName(), e.clientIp(), e.commandId(), e.expiresAt(), e.createdAt(),
-                    e.answeredAt(), e.consumedAt(), e.resolutionMode());
+            DecisionEntity updated = copyWithStatus(e, STATUS_SUPERSEDED);
             return toCardPayload(updated, null);
         }).toList();
+    }
+
+    /** 开新填报向导卡前清理同会话残留的旧 FILL_* 待决单，确保单焦点槽位干净 */
+    public List<HitlCardPayload> supersedePendingFillWizard(String conversationId, long userId) {
+        if (!StringUtils.hasText(conversationId)) {
+            return List.of();
+        }
+        List<DecisionEntity> pending = jdbc.query(
+                "SELECT * FROM agentx_decision WHERE conversation_id = ? AND owner_user_id = ? AND status = ? "
+                        + "AND type IN ('FILL_LOCATOR', 'FILL_NODE', 'FILL_FORM')",
+                DECISION_ROW_MAPPER, conversationId, userId, STATUS_PENDING);
+        if (pending.isEmpty()) {
+            return List.of();
+        }
+        jdbc.update(
+                "UPDATE agentx_decision SET status = ?, revision = revision + 1 "
+                        + "WHERE conversation_id = ? AND owner_user_id = ? AND status = ? "
+                        + "AND type IN ('FILL_LOCATOR', 'FILL_NODE', 'FILL_FORM')",
+                STATUS_SUPERSEDED, conversationId, userId, STATUS_PENDING);
+        return pending.stream().map(e -> {
+            awaitRegistry.tryComplete(e.decisionId(), DecisionAwaitRegistry.AwaitResult.superseded());
+            HitlCardPayload card = toCardPayload(copyWithStatus(e, STATUS_SUPERSEDED), null);
+            ToolExecutionContext.emit(AgentStreamEvent.hitlWithdrawn(card.decisionId(), card.type(), card));
+            return card;
+        }).toList();
+    }
+
+    /** 开新审核工作台卡前清理同会话残留的旧 REVIEW_WORKBENCH 待决单，确保单焦点槽位干净 */
+    public List<HitlCardPayload> supersedePendingReviewWorkbench(String conversationId, long userId) {
+        if (!StringUtils.hasText(conversationId)) {
+            return List.of();
+        }
+        List<DecisionEntity> pending = jdbc.query(
+                "SELECT * FROM agentx_decision WHERE conversation_id = ? AND owner_user_id = ? AND status = ? "
+                        + "AND type IN ('REVIEW_WORKBENCH')",
+                DECISION_ROW_MAPPER, conversationId, userId, STATUS_PENDING);
+        if (pending.isEmpty()) {
+            return List.of();
+        }
+        jdbc.update(
+                "UPDATE agentx_decision SET status = ?, revision = revision + 1 "
+                        + "WHERE conversation_id = ? AND owner_user_id = ? AND status = ? "
+                        + "AND type IN ('REVIEW_WORKBENCH')",
+                STATUS_SUPERSEDED, conversationId, userId, STATUS_PENDING);
+        return pending.stream().map(e -> {
+            awaitRegistry.tryComplete(e.decisionId(), DecisionAwaitRegistry.AwaitResult.superseded());
+            HitlCardPayload card = toCardPayload(copyWithStatus(e, STATUS_SUPERSEDED), null);
+            ToolExecutionContext.emit(AgentStreamEvent.hitlWithdrawn(card.decisionId(), card.type(), card));
+            return card;
+        }).toList();
+    }
+
+    /** 将指定仍为 PENDING 的决策单置为 SUPERSEDED（用于表单开着但用户明确换话题的场景） */
+    public HitlCardPayload markDecisionSuperseded(String decisionId, long userId) {
+        if (!StringUtils.hasText(decisionId)) {
+            return null;
+        }
+        DecisionEntity e = findById(decisionId.trim());
+        if (e == null || e.ownerUserId() != userId || !STATUS_PENDING.equals(e.status())) {
+            return null;
+        }
+        int updated = jdbc.update(
+                "UPDATE agentx_decision SET status = ?, revision = revision + 1 "
+                        + "WHERE decision_id = ? AND owner_user_id = ? AND status = ?",
+                STATUS_SUPERSEDED, e.decisionId(), userId, STATUS_PENDING);
+        if (updated == 0) {
+            return null;
+        }
+        awaitRegistry.tryComplete(e.decisionId(), DecisionAwaitRegistry.AwaitResult.superseded());
+        return toCardPayload(copyWithStatus(e, STATUS_SUPERSEDED), null);
+    }
+
+    /** 查询指定会话当前未过期且待处理的 FILL_FORM 决策单 */
+    public DecisionEntity findActivePendingFillForm(String conversationId, long userId) {
+        return findActivePendingByType(conversationId, userId, TYPE_FILL_FORM);
+    }
+
+    /** 查询指定会话当前未过期且待处理的 REVIEW_WORKBENCH 决策单（审核工作台挂起态协同用） */
+    public DecisionEntity findActivePendingReviewWorkbench(String conversationId, long userId) {
+        return findActivePendingByType(conversationId, userId, TYPE_REVIEW_WORKBENCH);
+    }
+
+    private DecisionEntity findActivePendingByType(String conversationId, long userId, String type) {
+        if (!StringUtils.hasText(conversationId)) {
+            return null;
+        }
+        expireOverdueForUser(userId);
+        List<DecisionEntity> list = jdbc.query(
+                "SELECT * FROM agentx_decision WHERE conversation_id = ? AND owner_user_id = ? "
+                        + "AND type = ? AND status = 'PENDING' AND expires_at > CURRENT_TIMESTAMP "
+                        + "ORDER BY created_at DESC LIMIT 1",
+                DECISION_ROW_MAPPER, conversationId.trim(), userId, type);
+        return list.isEmpty() ? null : list.get(0);
+    }
+
+    /** 构建「表单打开期间对话协同」系统提示词上下文（供 Router / single / declarant-fill 共用） */
+    public String buildActiveFillFormPrompt(String conversationId, Long userId) {
+        if (!StringUtils.hasText(conversationId) || userId == null) {
+            return "";
+        }
+        DecisionEntity active = findActivePendingFillForm(conversationId, userId);
+        if (active == null) {
+            return "";
+        }
+        Map<String, Object> payload = parseJsonMap(active.payloadJson());
+        String projectName = stringVal(payload.get("projectName"));
+        String subStageName = stringVal(payload.get("subStageName"));
+        String nodeName = stringVal(payload.get("nodeName"));
+        StringBuilder sb = new StringBuilder();
+        sb.append("<当前正打开的资料填报表单>\n");
+        sb.append("- decisionId: ").append(active.decisionId()).append('\n');
+        sb.append("- 目标: ").append(projectName != null ? projectName : "")
+                .append(" / ").append(subStageName != null ? subStageName : "")
+                .append(" / ").append(nodeName != null ? nodeName : "").append('\n');
+        Object rawEntries = payload.get("entries");
+        if (rawEntries instanceof List<?> list && !list.isEmpty()) {
+            sb.append("- 类别清单（序号从 1 起）：\n");
+            int idx = 1;
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> m) {
+                    String cat = stringVal(m.get("category"));
+                    Object stObj = m.get("notApplicable");
+                    int st = stObj instanceof Number n ? n.intValue() : -1;
+                    String stLabel = switch (st) {
+                        case 0 -> "已取得";
+                        case 1 -> "空缺";
+                        case 2 -> "不涉及";
+                        case 3 -> "其他";
+                        default -> "待上传";
+                    };
+                    boolean locked = Boolean.TRUE.equals(m.get("locked"));
+                    sb.append("  ").append(idx++).append(". ").append(cat)
+                            .append(" [状态:").append(stLabel).append(locked ? ", 已锁定" : "").append("]\n");
+                }
+            }
+        }
+        sb.append("【协同规则】\n");
+        sb.append("1. 若用户正在口述补充/修改上述表单的字段或状态（如「4~6都不涉及」「第2项改成空缺，原因是…」或上传业务文件指定某项），")
+                .append("必须调用 `prefill_fill_form(decisionId=\"").append(active.decisionId())
+                .append("\", patches=[...])` 将 AI 预填推回表单卡片（严禁调 `open_fill_form` 重开表单，也严禁替用户提交入库）。\n");
+        sb.append("2. 若用户明确说「不填了/取消」或询问与本表单无关的问题，请正常响应或委派其他专员，系统将自动收起旧表单。\n");
+        sb.append("</当前正打开的资料填报表单>");
+        return sb.toString();
+    }
+
+    /**
+     * 构建「审核工作台打开期间对话协同」系统提示词上下文（供 Router / reviewer 子专员共用）：
+     * 审核员可在卡片打开期间向 AI 追问附件细节、润色驳回意见或调整逐条判定，
+     * AI 通过 prefill_review_workbench 推回卡片高亮，不作废当前待审卡片。
+     */
+    public String buildActiveReviewWorkbenchPrompt(String conversationId, Long userId) {
+        if (!StringUtils.hasText(conversationId) || userId == null) {
+            return "";
+        }
+        DecisionEntity active = findActivePendingReviewWorkbench(conversationId, userId);
+        if (active == null) {
+            return "";
+        }
+        Map<String, Object> payload = parseJsonMap(active.payloadJson());
+        String taskTitle = stringVal(payload.get("taskTitle"));
+        String docNumber = stringVal(payload.get("docNumber"));
+        String flowType = stringVal(payload.get("flowType"));
+        StringBuilder sb = new StringBuilder();
+        sb.append("<当前正打开的审核工作台>\n");
+        sb.append("- decisionId: ").append(active.decisionId()).append('\n');
+        sb.append("- 任务: ").append(taskTitle != null ? taskTitle : "");
+        if (docNumber != null && !docNumber.isBlank()) {
+            sb.append("（批次 ").append(docNumber).append("）");
+        }
+        sb.append("｜流程: ").append(flowType != null ? flowType : "").append('\n');
+        Object rawRows = payload.get("rows");
+        if (rawRows instanceof List<?> list && !list.isEmpty()) {
+            sb.append("- 待审条目（rowNo 从 1 起）：\n");
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> m) {
+                    sb.append("  ").append(stringVal(m.get("rowNo"))).append(". ")
+                            .append(stringVal(m.get("category")))
+                            .append("｜文件: ").append(stringVal(m.get("fileName")))
+                            .append("｜状态: ").append(stringVal(m.get("statusLabel"))).append('\n');
+                }
+            }
+        }
+        sb.append("【协同规则】\n");
+        sb.append("1. 用户正在审阅该工作台卡片期间追问附件内容、要求润色总体/驳回意见或调整某条判定时，")
+                .append("回答后必须调用 `prefill_review_workbench(decisionId=\"").append(active.decisionId())
+                .append("\", patches=[...])` 将结果推回卡片（严禁调 `open_review_workbench` 重开，也严禁替用户提交审核）。\n");
+        sb.append("2. 若用户明确说「不审了/取消」或询问无关话题，请正常响应或委派其他专员，系统将自动收起旧工作台。\n");
+        sb.append("</当前正打开的审核工作台>");
+        return sb.toString();
+    }
+
+    /** 释放仍在 60s await 中的旧线程（不改 DB 状态，保持 PENDING 供本轮 prefill 或后续处理） */
+    public void releaseWaiterForTakeOver(String decisionId) {
+        if (StringUtils.hasText(decisionId)) {
+            awaitRegistry.tryComplete(decisionId.trim(), DecisionAwaitRegistry.AwaitResult.parked());
+        }
+    }
+
+    public void beginTurnPrefillWatch(String decisionId) {
+        if (StringUtils.hasText(decisionId)) {
+            turnPrefillWatch.put(decisionId.trim(), new AtomicBoolean(false));
+        }
+    }
+
+    public void markTurnPrefillHit(String decisionId) {
+        if (StringUtils.hasText(decisionId)) {
+            AtomicBoolean flag = turnPrefillWatch.get(decisionId.trim());
+            if (flag != null) {
+                flag.set(true);
+            }
+        }
+    }
+
+    public boolean finishTurnPrefillWatch(String decisionId) {
+        if (!StringUtils.hasText(decisionId)) {
+            return false;
+        }
+        AtomicBoolean flag = turnPrefillWatch.remove(decisionId.trim());
+        return flag != null && flag.get();
+    }
+
+    private static DecisionEntity copyWithStatus(DecisionEntity e, String status) {
+        return new DecisionEntity(
+                e.decisionId(), e.conversationId(), e.sessionId(), e.toolCallId(), e.agentCode(),
+                e.ownerUserId(), e.type(), status, e.revision() + 1, e.toolName(),
+                e.scopeKey(), e.actionSummary(), e.payloadJson(), e.payloadHash(), e.optionsJson(),
+                e.decisionOption(), e.answerJson(), e.userWords(), e.grantId(), e.answeredBy(),
+                e.answeredByName(), e.clientIp(), e.commandId(), e.expiresAt(), e.createdAt(),
+                e.answeredAt(), e.consumedAt(), e.resolutionMode());
     }
 
     /** 查询待办列表（支持按会话过滤或全局汇总，附带会话标题） */
@@ -707,6 +1031,7 @@ public class DecisionService {
             case "partialApproveLedger" -> "台账部分通过";
             case "submitLedgerForReview" -> "提交台账审核";
             case "resubmitLedger" -> "重新提交台账";
+            case "open_review_workbench" -> "审核工作台";
             default -> toolName;
         };
     }
@@ -722,6 +1047,9 @@ public class DecisionService {
                   COALESCE(SUM(CASE WHEN type = 'QUESTION' THEN 1 ELSE 0 END), 0) AS cnt_question,
                   COALESCE(SUM(CASE WHEN type = 'VERIFY_OUTCOME' THEN 1 ELSE 0 END), 0) AS cnt_verify,
                   COALESCE(SUM(CASE WHEN type = 'PLAN_CONFIRM' THEN 1 ELSE 0 END), 0) AS cnt_plan,
+                  COALESCE(SUM(CASE WHEN type = 'FILL_LOCATOR' THEN 1 ELSE 0 END), 0) AS cnt_fill_locator,
+                  COALESCE(SUM(CASE WHEN type = 'FILL_NODE' THEN 1 ELSE 0 END), 0) AS cnt_fill_node,
+                  COALESCE(SUM(CASE WHEN type = 'FILL_FORM' THEN 1 ELSE 0 END), 0) AS cnt_fill_form,
                   AVG(CASE WHEN answered_at IS NOT NULL THEN EXTRACT(EPOCH FROM (answered_at - created_at)) * 1000 ELSE NULL END) AS avg_resp_ms,
                   COALESCE(SUM(CASE WHEN status IN ('APPROVED','CONSUMED','AUTO_APPROVED_BY_GRANT','ANSWERED','CONFIRMED_SUCCEEDED','CONFIRMED_NOT_APPLIED') THEN 1 ELSE 0 END), 0) AS cnt_approved,
                   COALESCE(SUM(CASE WHEN status IN ('REJECTED','REVISED','ABORTED') THEN 1 ELSE 0 END), 0) AS cnt_rejected,
@@ -753,6 +1081,9 @@ public class DecisionService {
         byType.put(TYPE_QUESTION, qCnt);
         byType.put(TYPE_VERIFY_OUTCOME, verifyCnt);
         byType.put(TYPE_PLAN_CONFIRM, planCnt);
+        byType.put(TYPE_FILL_LOCATOR, toLong(row.get("cnt_fill_locator")));
+        byType.put(TYPE_FILL_NODE, toLong(row.get("cnt_fill_node")));
+        byType.put(TYPE_FILL_FORM, toLong(row.get("cnt_fill_form")));
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("total", totalCount);
@@ -844,6 +1175,10 @@ public class DecisionService {
                 return "用户选择跳过需求补充（decisionId=" + entity.decisionId()
                         + "），请说明您的默认假设口径并继续完成任务。";
             }
+            if (STATUS_ABORTED.equals(entity.status())) {
+                return "用户已取消本次选择确认并终止任务（decisionId=" + entity.decisionId()
+                        + "），请不要继续执行该流程，简短友好收口即可。";
+            }
             return null;
         }
         if (TYPE_VERIFY_OUTCOME.equals(entity.type())) {
@@ -865,6 +1200,67 @@ public class DecisionService {
             if (STATUS_APPROVED.equals(entity.status())) {
                 return "用户已批准执行计划（decisionId=" + entity.decisionId()
                         + "），请按计划开始逐步执行。";
+            }
+            return null;
+        }
+        if (TYPE_FILL_LOCATOR.equals(entity.type())) {
+            if (STATUS_ANSWERED.equals(entity.status())) {
+                return "用户已在填报定位卡完成选择（decisionId=" + entity.decisionId()
+                        + "），选择结果 JSON：" + entity.answerJson()
+                        + "。请立即调用 open_fill_form(projectId=..., subStageId=...) 打开该子阶段的节点选择卡（不要传 nodeId）。";
+            }
+            if (STATUS_ABORTED.equals(entity.status())) {
+                return "用户取消了填报定位（decisionId=" + entity.decisionId() + "），请简短友好收口。";
+            }
+            return null;
+        }
+        if (TYPE_FILL_NODE.equals(entity.type())) {
+            if (STATUS_ANSWERED.equals(entity.status())) {
+                String opt = entity.decisionOption();
+                if (OPTION_CHANGE_LOCATOR.equals(opt)) {
+                    return "用户在节点卡点击了「更换项目/阶段」（decisionId=" + entity.decisionId()
+                            + "），请立即调用 open_fill_locator() 让用户重新定位项目与阶段。";
+                }
+                if (OPTION_SUBMIT_REVIEW_INTENT.equals(opt)) {
+                    return "用户在节点卡点击了「去提交审核」（decisionId=" + entity.decisionId()
+                            + "），信息 JSON：" + entity.answerJson()
+                            + "。请按提审流程（第7步）调用 listReviewOptions 查询审核人并收集提审参数后调用 submitLedgerForReview。";
+                }
+                return "用户已在节点卡选定填报节点（decisionId=" + entity.decisionId()
+                        + "），选择结果 JSON：" + entity.answerJson()
+                        + "。请立即调用 open_fill_form(projectId=..., subStageId=..., nodeId=...) 打开该节点的表单卡。";
+            }
+            if (STATUS_ABORTED.equals(entity.status())) {
+                return "用户在节点卡点击了「先到这里」（decisionId=" + entity.decisionId()
+                        + "），请简短总结当前已暂存情况并告知随时可继续。";
+            }
+            return null;
+        }
+        if (TYPE_FILL_FORM.equals(entity.type())) {
+            if (STATUS_ANSWERED.equals(entity.status())) {
+                return "用户已在表单卡片完成暂存并直接入库（decisionId=" + entity.decisionId()
+                        + "），暂存结果 JSON：" + entity.answerJson()
+                        + "。请用简短清晰的语言向用户输出暂存小结（含批次号、成功数与 warnings 提醒），"
+                        + "随后立即调用 open_fill_form(projectId=..., subStageId=...) 刷新节点卡（不要传 nodeId）。";
+            }
+            if (STATUS_ABORTED.equals(entity.status())) {
+                return "用户取消了当前节点表单填报（decisionId=" + entity.decisionId()
+                        + "），表单上下文 JSON：" + entity.payloadJson()
+                        + "。请简短回应并调用 open_fill_form(projectId=..., subStageId=...) 返回节点选择卡（不要传 nodeId）。";
+            }
+            return null;
+        }
+        if (TYPE_REVIEW_WORKBENCH.equals(entity.type())) {
+            if (STATUS_ANSWERED.equals(entity.status())) {
+                return "用户已在审核工作台完成审阅与判定（decisionId=" + entity.decisionId()
+                        + "），操作结果 JSON：" + entity.answerJson()
+                        + "。请严格按其中 action 字段立即调用对应审核写工具（approve=approveTask / "
+                        + "partial=partialApproveLedger / reject=rejectTask）执行，参数按 JSON 原样传递，"
+                        + "严禁再向用户重复确认或重新弹卡。";
+            }
+            if (STATUS_ABORTED.equals(entity.status())) {
+                return "用户取消了本次审核工作台操作（decisionId=" + entity.decisionId()
+                        + "），请简短友好收口，不要继续执行任何审核写操作。";
             }
             return null;
         }

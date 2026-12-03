@@ -5,8 +5,8 @@ import request from '@/api/request'
  */
 
 /** 审批决策单（批准 / 拒绝 / 本会话同类放行） */
-export function decideHitlDecision(decisionId, data) {
-  return request.post(`/api/hitl/decisions/${encodeURIComponent(decisionId)}/decide`, data)
+export function decideHitlDecision(decisionId, data, config = {}) {
+  return request.post(`/api/hitl/decisions/${encodeURIComponent(decisionId)}/decide`, data, config)
 }
 
 /** 获取待我处理的决策单（全局汇总或按 conversationId 过滤） */

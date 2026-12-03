@@ -320,6 +320,72 @@ public class ReviewSupport {
         return sb.toString();
     }
 
+    // ── 人员展示与待审计数 ────────────────────────────────────────────────────
+
+    /**
+     * 用户 ID 列表 → 「姓名（部门）」展示映射（查不到的回退「用户ID {id}」）。
+     * 数据源 page-for-ignore-auth（含 deptName），一次分页内存匹配，避免逐 ID N+1。
+     */
+    public Map<String, String> resolveUserDisplayNames(List<String> ids, String token, Long tenantId) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (ids == null || ids.isEmpty()) {
+            return out;
+        }
+        Map<String, String> known = new LinkedHashMap<>();
+        RestActionClient.ActionResult r = restActionClient.get(
+                "/system/user/page-for-ignore-auth",
+                query("pageNo", "1", "pageSize", "100"), token, tenantId);
+        if (r.success()) {
+            JsonNode list = r.data().path("list");
+            if (list.isMissingNode() || !list.isArray()) {
+                list = r.data();
+            }
+            if (list.isArray()) {
+                for (JsonNode u : list) {
+                    String id = u.path("id").asText("");
+                    if (id.isEmpty()) {
+                        continue;
+                    }
+                    String dept = u.path("deptName").asText("");
+                    known.put(id, u.path("nickname").asText("")
+                            + (dept.isEmpty() ? "" : "（" + dept + "）"));
+                }
+            }
+        }
+        for (String id : ids) {
+            String name = known.get(id);
+            out.put(id, name != null && !name.isBlank() ? name : "用户ID " + id);
+        }
+        return out;
+    }
+
+    /**
+     * 审核办结后的「剩余待审」播报：统计本人 approval 节点待办条数（≤0 返回空串不播报）。
+     * 供 approve/reject/partial 执行成功回报尾部追加，支撑「连续审核」闭环。
+     */
+    public String remainingTodoNote(String token, Long tenantId) {
+        try {
+            RestActionClient.ActionResult r = restActionClient.get(
+                    "/task-center/task/todo-page",
+                    query("pageNo", "1", "pageSize", "100"), token, tenantId);
+            if (!r.success()) {
+                return "";
+            }
+            int count = 0;
+            for (JsonNode t : r.data().path("list")) {
+                if ("approval".equals(t.path("nodeType").asText(""))) {
+                    count++;
+                }
+            }
+            if (count <= 0) {
+                return "\n🎉 您名下待审任务已全部办结。";
+            }
+            return "\n📌 您名下还有 " + count + " 条待审任务，可对我说「继续审下一条」顺滑连审。";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     // ── 标签 ─────────────────────────────────────────────────────────────────
 
     /** 审批链节点状态（hi_task_node 口径：running/completed/rejected/cancelled） */

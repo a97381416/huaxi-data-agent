@@ -18,6 +18,9 @@ spring:
       enabled: true
       max-file-size: 100MB
       max-request-size: 300MB
+  mvc:
+    async:
+      request-timeout: -1      # 长周期 SSE / HITL 在线填报等待不设异步请求超时
 
 sa-token:
   token-name: satoken       # 前端请求头名（与原版一致）
@@ -45,6 +48,10 @@ data-agent:
     read-retry-times: 1        # 读（GET）网络异常/5xx 重试次数；写（POST/PUT/DELETE）一律不重试（幂等性未知）
     permission-cache-ttl-ms: 30000   # 功能权限本地缓存（口径对齐 HuaxiAuthFilter token 缓存 30s）
     confirm-token-ttl-seconds: 300   # 高危操作确认令牌有效期（一次性，绑定 userId+action+payload 哈希）
+  hitl:                        # HITL 交互卡片等待与有效期配置（统一对齐 30 分钟长窗口，取消短期 60s 挂起切分）
+    default-ttl-minutes: 30
+    inline-await-seconds: 1800
+    soft-await-seconds: 60     # 仅用于 AskUserQuestionTool(required=false) 可选轻量澄清自动跳过
   agent-eval:
     # M8 评测体系：裁判/诊断模型名（默认跟主模型同款；temperature 固定 0 保证可复现，
     # 读超时 judge 120s / diagnose 300s 写死在 EvalChatModels）
@@ -151,6 +158,38 @@ data-agent:
     model: qwen3-vl-plus
     temperature: 0.2
     timeout-seconds: 60
+  memory:                    # 可插拔长期记忆（pg-native，L0-L3 分层记忆 + 运行期热开关）
+    enabled: true
+    default-runtime-enabled: true
+    distill-model-code: glm-5.3-flash
+    recall:
+      bootstrap-timeout-ms: 1500
+      search-timeout-ms: 3000
+      max-persona-chars: 2000
+      max-scene-nav-items: 3
+      max-scene-summary-chars: 200
+      atom-top-k: 5
+      max-total-recall-chars: 2000
+      max-tool-calls-per-turn: 3
+      max-save-calls-per-turn: 2   # memory_save 主动存档单轮独立限流（与检索配额互不抢占）
+      session-cache-ttl-minutes: 30
+    distill:
+      queue-capacity: 200
+      warmup-thresholds: [1, 2, 4]
+      every-n-turns: 5
+      idle-flush-seconds: 600
+      batch-window-messages: 10
+      background-context-messages: 5
+      max-atoms-per-batch: 20
+      conflict-recall-top-k: 5
+      l2-max-scenes: 15
+      l2-warn-orange: 14
+      l2-warn-yellow: 12
+      l2-max-chars: 1500
+      l2-debounce-seconds: 10
+      l3-trigger-every-n-atoms: 20
+      l3-bootstrap-min-atoms: 3
+      l3-max-chars: 2000
 
 skills:                      # M6 技能目录（standalone 本地目录为权威源，启动/定时同步进 agentx_skill）
   directory: ./skills        # 相对后端工作目录（backend/skills，内置三技能随仓库分发）

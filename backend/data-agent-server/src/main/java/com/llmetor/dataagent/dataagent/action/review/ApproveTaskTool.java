@@ -159,7 +159,7 @@ public class ApproveTaskTool {
             body.put("needNext", false);
             String note = "任务办结，流程按引擎规则推进";
             return issueAndRenderPlan(uid, task, ACTION, body, note, op, null, false, null,
-                    token, tenant, conversationId);
+                    null, null, token, tenant, conversationId);
         }
 
         support.requireLedgerInReview(task);
@@ -199,7 +199,10 @@ public class ApproveTaskTool {
             } else if (normalized != null) {
                 needNext = true;
                 approvers = normalized;
-                approverNames = String.join("、", normalized);
+                // 展示层反查真实「姓名（部门）」，严禁把纯数字 ID 裸露给用户（授权卡/回报文案共用）
+                java.util.Map<String, String> displayNames = support.resolveUserDisplayNames(normalized, token, tenant);
+                approverNames = String.join("、", normalized.stream()
+                        .map(id -> displayNames.getOrDefault(id, "用户ID " + id)).toList());
             } else {
                 // 决策引导（不签令牌）：有权终结给两选项，无权只给选人
                 return finishDecisionGuide(task, gates, token, tenant);
@@ -239,7 +242,7 @@ public class ApproveTaskTool {
                 : (coauditNote != null ? coauditNote : "实例办结，台账置「已通过」，发起人收到通过通知");
         String pmNote = resolvedOpinions == null ? null : "PM 意见 " + resolvedOpinions.size() + " 条";
         return issueAndRenderPlan(uid, task, ACTION, body, note, op, pmNote, needNext, approverNames,
-                token, tenant, conversationId);
+                resolvedOpinions, approvers, token, tenant, conversationId);
     }
 
     /**
@@ -389,6 +392,22 @@ public class ApproveTaskTool {
         return sb.toString();
     }
 
+    /** PM 逐条意见透出到授权卡（所见即所签）：每行一条「行号·类别 → 意见」，超 20 行折叠为计数 */
+    private static void appendPmOpinionKeyParams(List<DecisionModels.KeyParamItem> kps,
+                                                 List<ResolvedOpinion> resolvedOpinions) {
+        if (resolvedOpinions == null || resolvedOpinions.isEmpty()) {
+            return;
+        }
+        int cap = Math.min(resolvedOpinions.size(), 20);
+        for (int i = 0; i < cap; i++) {
+            ResolvedOpinion ro = resolvedOpinions.get(i);
+            kps.add(HitlToolHelper.kp("PM意见·第" + (i + 1) + "行 " + ro.category(), ro.opinion()));
+        }
+        if (resolvedOpinions.size() > cap) {
+            kps.add(HitlToolHelper.kp("PM意见（其余）", "另有 " + (resolvedOpinions.size() - cap) + " 行按默认文案通过"));
+        }
+    }
+
     /** 审核人 ID 规整：去空格、剔除空串；含非法（非数字）ID 返回 null（让 LLM 重新取 ID） */
     private static List<String> normalizeApproverIds(List<String> ids) {
         if (ids == null || ids.isEmpty()) {
@@ -413,6 +432,7 @@ public class ApproveTaskTool {
     private String issueAndRenderPlan(Long uid, ReviewSupport.ReviewTaskRef task, String action,
                                       ObjectNode body, String outcomeNote, String opinion,
                                       String pmNote, boolean needNext, String approverNames,
+                                      List<ResolvedOpinion> resolvedOpinions, List<String> approverIds,
                                       String token, Long tenant, String conversationId) {
         String canonical = canonicalJson(body);
         String hash = confirmTokenService.payloadHash(List.of(action, task.taskId(), canonical));
@@ -425,12 +445,16 @@ public class ApproveTaskTool {
             }
             String docNum = task.docLedger() ? task.ledgerHeader().path("docNumber").asText("") : "";
             String targetSummary = task.title() + (docNum.isBlank() ? "" : "（" + docNum + "）");
-            List<DecisionModels.KeyParamItem> kps = HitlToolHelper.cleanKeyParams(java.util.Arrays.asList(
+            // 所见即所签：PM 逐条意见 / 下级审批人 ID 全量透出在授权卡，签字前可逐行核对
+            List<DecisionModels.KeyParamItem> kps = new ArrayList<>(java.util.Arrays.asList(
                     HitlToolHelper.kp("任务ID", task.taskId()),
                     HitlToolHelper.kp("总体意见", opinion),
                     needNext ? HitlToolHelper.kp("下级审批人", approverNames) : null,
+                    (needNext && approverIds != null)
+                            ? HitlToolHelper.kp("下级审批人ID", String.join("、", approverIds)) : null,
                     HitlToolHelper.kp("影响", outcomeNote)
             ));
+            appendPmOpinionKeyParams(kps, resolvedOpinions);
             String actionSummary = "审核通过「" + task.title() + "」（" + opinion + "）";
             HitlToolHelper.ReviewStoredPlan stored = new HitlToolHelper.ReviewStoredPlan(
                     action, task.taskId(), task.ledgerId(), canonical, outcomeNote);
@@ -559,22 +583,24 @@ public class ApproveTaskTool {
                     uid,
                     conversationId,
                     () -> restActionClient.post(path, reqBody, token, tenant),
-                    r -> formatApproveResult(uid, task, outcomeNote, confirmToken, conversationId, r)
+                    r -> formatApproveResult(uid, task, outcomeNote, confirmToken, conversationId, token, tenant, r)
             );
         }
         RestActionClient.ActionResult r = restActionClient.post(path, reqBody, token, tenant);
-        return formatApproveResult(uid, task, outcomeNote, confirmToken, conversationId, r);
+        return formatApproveResult(uid, task, outcomeNote, confirmToken, conversationId, token, tenant, r);
     }
 
     private String formatApproveResult(Long uid, ReviewSupport.ReviewTaskRef task, String outcomeNote,
-                                       String confirmToken, String conversationId, RestActionClient.ActionResult r) {
+                                       String confirmToken, String conversationId,
+                                       String token, Long tenant, RestActionClient.ActionResult r) {
         planCache.remove(confirmToken);
         if (!r.success()) {
             audit(uid, conversationId, "approve", task, confirmToken, false, r.msg());
             return "❌ 审核通过执行失败：" + r.msg();
         }
         audit(uid, conversationId, "approve", task, confirmToken, true, "executed");
-        return "✅ 审核通过完成\n- 任务 " + task.title() + "：已办结\n- 影响：" + outcomeNote + "\n";
+        return "✅ 审核通过完成\n- 任务 " + task.title() + "：已办结\n- 影响：" + outcomeNote + "\n"
+                + support.remainingTodoNote(token, tenant);
     }
 
     /** 同计划重签新令牌（现状守卫已通过、参数未变） */

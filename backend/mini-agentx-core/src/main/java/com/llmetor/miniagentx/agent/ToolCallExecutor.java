@@ -48,18 +48,19 @@ public class ToolCallExecutor {
         void accept(List<ToolExecutionOutcome> outcomesInOrder);
     }
 
-    /** 二期 HITL：进入 60s await 前的预落盘钩子 */
+    /** 二期 HITL：进入阻塞等待前的预落盘钩子 */
     public interface PreParkHook {
-        void onPrePark(String decisionId, int currentIndex, List<ToolExecutionOutcome> completedOutcomes);
+        void onPrePark(String decisionId, MergedToolCall currentCall,
+                       List<MergedToolCall> remainingCalls, List<ToolExecutionOutcome> completedOutcomes);
     }
 
-    /** 二期 HITL：60s 超时或停机挂起回调（截断后续工具，立即优雅落盘 PAUSED） */
+    /** 二期 HITL：超时或停机挂起回调（截断后续工具，立即优雅落盘 PAUSED） */
     public interface ParkCallback {
         void onPark(String decisionId, MergedToolCall parkedCall,
                     List<MergedToolCall> remainingCalls, List<ToolExecutionOutcome> completedOutcomes);
     }
 
-    /** 默认非并发安全（HITL 高危/交互）工具集合：一轮命中多个时自动切入串行队列逐个审批并预落盘快照 */
+    /** 默认非并发安全（HITL 高危/交互/向导卡）工具集合：一轮命中多个时自动切入串行队列逐个审批并预落盘快照 */
     public static final Set<String> DEFAULT_SERIAL_TOOLS = Set.of(
             "approveTask",
             "rejectTask",
@@ -67,7 +68,11 @@ public class ToolCallExecutor {
             "submitLedgerForReview",
             "resubmitLedger",
             "ask_user_question",
-            "confirm_plan"
+            "confirm_plan",
+            "open_fill_locator",
+            "open_fill_form",
+            "fillFileEntry",
+            "stageDraft"
     );
 
     private final ObjectMapper mapper = new ObjectMapper();
@@ -127,7 +132,8 @@ public class ToolCallExecutor {
                              PreParkHook preParkHook,
                              ParkCallback onPark,
                              AllDoneCallback allDone) {
-        boolean hasSerial = calls.stream().anyMatch(c -> isSerialTool(c.name()));
+        boolean hasSerial = calls.stream().anyMatch(c ->
+                isSerialTool(c.name()) || toolMap.get(c.name()) instanceof SubAgentTool);
         if (hasSerial) {
             executeSerialAsync(calls, toolMap, params, conversationId, parentSessionId, interruptCtx,
                     sink, emitLock, executor, preParkHook, onPark, allDone);
@@ -136,13 +142,22 @@ public class ToolCallExecutor {
         int n = calls.size();
         AtomicReferenceArray<ToolExecutionOutcome> outcomes = new AtomicReferenceArray<>(n);
         AtomicInteger remaining = new AtomicInteger(n);
+        AtomicBoolean parked = new AtomicBoolean(false);
+        Object parallelLock = new Object();
         Consumer<AgentStreamEvent> stepEmitter = ev -> emit(sink, emitLock, ev);
 
         for (int i = 0; i < n; i++) {
             final int index = i;
             final MergedToolCall call = calls.get(i);
-            final Consumer<String> preParkSaver = preParkHook == null ? null
-                    : decId -> preParkHook.onPrePark(decId, index, List.of());
+            final Consumer<String> preParkSaver = preParkHook == null ? null : decId -> {
+                List<ToolExecutionOutcome> completedSnapshot;
+                List<MergedToolCall> remainingSnapshot;
+                synchronized (parallelLock) {
+                    completedSnapshot = collectCompletedExcluding(outcomes, index);
+                    remainingSnapshot = collectUnfinishedExcluding(calls, outcomes, index);
+                }
+                preParkHook.onPrePark(decId, call, remainingSnapshot, completedSnapshot);
+            };
             executor.execute(() -> {
                 ToolExecutionOutcome outcome;
                 try {
@@ -150,15 +165,35 @@ public class ToolCallExecutor {
                             parentSessionId, interruptCtx, stepEmitter, sink, emitLock,
                             null, null, preParkSaver, null);
                 } catch (HitlParkException parkEx) {
-                    // 子 Agent 内部可能触发 HITL 挂起（SubAgentTool 透传 HitlParkException）
-                    if (onPark != null) {
-                        List<MergedToolCall> rem = index + 1 < n ? calls.subList(index + 1, n) : List.of();
-                        onPark.onPark(parkEx.getDecisionId(), call, rem, List.of());
+                    List<ToolExecutionOutcome> completedSnapshot = null;
+                    List<MergedToolCall> remainingSnapshot = null;
+                    boolean shouldPark = false;
+                    synchronized (parallelLock) {
+                        if (parked.compareAndSet(false, true)) {
+                            shouldPark = true;
+                            completedSnapshot = collectCompletedExcluding(outcomes, index);
+                            remainingSnapshot = collectUnfinishedExcluding(calls, outcomes, index);
+                        }
+                    }
+                    if (shouldPark && onPark != null) {
+                        for (ToolExecutionOutcome o : completedSnapshot) {
+                            emit(sink, emitLock, AgentStreamEvent.toolEnd(o.name(), o.id(), o.result(), o.success()));
+                        }
+                        onPark.onPark(parkEx.getDecisionId(), call, remainingSnapshot, completedSnapshot);
                     }
                     return;
                 }
-                outcomes.set(index, outcome);
-                if (remaining.decrementAndGet() == 0) {
+                boolean emitAll = false;
+                synchronized (parallelLock) {
+                    if (parked.get()) {
+                        return;
+                    }
+                    outcomes.set(index, outcome);
+                    if (remaining.decrementAndGet() == 0) {
+                        emitAll = true;
+                    }
+                }
+                if (emitAll) {
                     // 全部完成：按原始顺序统一发 ToolEnd（失败也发，success=false，前端徽章才能落地不再空转）
                     for (int k = 0; k < n; k++) {
                         ToolExecutionOutcome o = outcomes.get(k);
@@ -174,6 +209,31 @@ public class ToolCallExecutor {
                 }
             });
         }
+    }
+
+    private static List<ToolExecutionOutcome> collectCompletedExcluding(
+            AtomicReferenceArray<ToolExecutionOutcome> outcomes, int excludeIndex) {
+        List<ToolExecutionOutcome> completed = new ArrayList<>();
+        for (int k = 0; k < outcomes.length(); k++) {
+            if (k != excludeIndex) {
+                ToolExecutionOutcome o = outcomes.get(k);
+                if (o != null) {
+                    completed.add(o);
+                }
+            }
+        }
+        return completed;
+    }
+
+    private static List<MergedToolCall> collectUnfinishedExcluding(
+            List<MergedToolCall> calls, AtomicReferenceArray<ToolExecutionOutcome> outcomes, int excludeIndex) {
+        List<MergedToolCall> unfinished = new ArrayList<>();
+        for (int k = 0; k < calls.size(); k++) {
+            if (k != excludeIndex && outcomes.get(k) == null) {
+                unfinished.add(calls.get(k));
+            }
+        }
+        return unfinished;
     }
 
     /**
@@ -217,8 +277,9 @@ public class ToolCallExecutor {
 
                 ToolExecutionContext.HitlQueueInfo queueInfo = buildQueueInfo(calls, serialIndices, i, totalSerial);
                 final int idx = i;
+                final List<MergedToolCall> remForPrePark = idx + 1 < n ? calls.subList(idx + 1, n) : List.of();
                 Consumer<String> preParkSaver = preParkHook == null ? null
-                        : decId -> preParkHook.onPrePark(decId, idx, List.copyOf(outcomes));
+                        : decId -> preParkHook.onPrePark(decId, call, remForPrePark, List.copyOf(outcomes));
                 AtomicBoolean rejectAllFlag = new AtomicBoolean(false);
 
                 ToolExecutionOutcome outcome;
@@ -374,8 +435,12 @@ public class ToolCallExecutor {
                 ctxMap.put("interruptContext", interruptCtx);
             }
             ToolContext toolContext = new ToolContext(ctxMap);
-            ToolExecutionContext.set(params, conversationId, call.id(), stepEmitter,
-                    queueInfo, resumeDecisionId, preParkSaver, rejectAllFlag);
+            // UI_BLOCK 归轮：子 Agent 取父会话（根轮次）sessionId，主 Agent 取本次执行 sessionId
+            String rootSessionId = (params != null && params.isSubAgent()
+                    && params.getParentSessionId() != null && !params.getParentSessionId().isBlank())
+                    ? params.getParentSessionId() : parentSessionId;
+            ToolExecutionContext.set(params, conversationId, call.id(), call.name(), stepEmitter,
+                    queueInfo, resumeDecisionId, preParkSaver, rejectAllFlag, rootSessionId);
             try {
                 result = callback.call(effectiveArgs, toolContext);
             } finally {

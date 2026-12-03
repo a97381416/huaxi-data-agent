@@ -1,0 +1,984 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 提效版审核智能体 · 交互原型（AI预审 + 拟办建议 + 一句话微调 + 抽屉兜底）</title>
+  <style>
+    :root {
+      --blue-600: #2563eb;
+      --blue-700: #1d4ed8;
+      --blue-50: #eff6ff;
+      --blue-100: #dbeafe;
+      --blue-200: #bfdbfe;
+      --indigo-600: #4f46e5;
+      --indigo-50: #eef2ff;
+      --indigo-200: #c7d2fe;
+      --gray-50: #f9fafb;
+      --gray-100: #f3f4f6;
+      --gray-200: #e5e7eb;
+      --gray-300: #d1d5db;
+      --gray-400: #9ca3af;
+      --gray-500: #6b7280;
+      --gray-700: #374151;
+      --gray-900: #111827;
+      --green-600: #16a34a;
+      --green-50: #f0fdf4;
+      --green-200: #bbf7d0;
+      --amber-600: #d97706;
+      --amber-50: #fffbeb;
+      --amber-200: #fde68a;
+      --red-600: #dc2626;
+      --red-700: #b91c1c;
+      --red-50: #fef2f2;
+      --red-200: #fecaca;
+      --purple-600: #7c3aed;
+      --purple-50: #f5f3ff;
+      --purple-200: #ddd6fe;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--gray-50);
+      color: var(--gray-700);
+      font-size: 14px;
+      line-height: 1.55;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    button { font-family: inherit; cursor: pointer; border: none; background: transparent; padding: 0; color: inherit; }
+    .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+    .hidden { display: none !important; }
+
+    /* 顶栏 */
+    .proto-header {
+      height: 56px;
+      background: #fff;
+      border-bottom: 1px solid var(--gray-200);
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-shrink: 0;
+      z-index: 20;
+    }
+    .proto-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      color: var(--gray-900);
+      font-size: 15px;
+    }
+    .proto-badge {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--indigo-600);
+      background: var(--indigo-50);
+      border: 1px solid var(--indigo-200);
+      padding: 2px 9px;
+      border-radius: 999px;
+    }
+    .scene-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .scene-tab {
+      font-size: 12px;
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--gray-200);
+      background: #fff;
+      color: var(--gray-700);
+      transition: all 0.15s;
+    }
+    .scene-tab:hover { background: var(--gray-50); border-color: var(--gray-300); }
+    .scene-tab.active {
+      background: var(--blue-50);
+      border-color: var(--blue-200);
+      color: var(--blue-600);
+      font-weight: 600;
+    }
+
+    /* 主对话容器 */
+    .chat-shell {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      max-width: 960px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 0 16px;
+    }
+    .chat-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 18px 4px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .chat-scroll::-webkit-scrollbar, .thin-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .chat-scroll::-webkit-scrollbar-thumb, .thin-scroll::-webkit-scrollbar-thumb { background: var(--gray-300); border-radius: 999px; }
+
+    /* 气泡 */
+    .msg-user { display: flex; justify-content: flex-end; }
+    .user-bubble {
+      background: var(--blue-600);
+      color: #fff;
+      padding: 10px 16px;
+      border-radius: 16px 16px 4px 16px;
+      font-size: 14px;
+      max-width: 78%;
+      box-shadow: 0 1px 2px rgba(37, 99, 235, 0.15);
+    }
+    .msg-ai { display: flex; flex-direction: column; gap: 10px; }
+    .ai-md { color: var(--gray-900); font-size: 14px; line-height: 1.65; padding: 0 2px; }
+    .hl-red { color: var(--red-600); font-weight: 600; }
+    .hl-amber { color: var(--amber-600); font-weight: 600; }
+    .hl-green { color: var(--green-600); font-weight: 600; }
+    .hl-blue { color: var(--blue-600); font-weight: 600; }
+
+    /* 通用卡片 */
+    .biz-card {
+      background: #fff;
+      border: 1px solid var(--gray-200);
+      border-radius: 12px;
+      box-shadow: 0 1px 3px rgba(17, 24, 39, 0.04);
+      overflow: hidden;
+    }
+    .biz-card-head {
+      padding: 11px 16px;
+      border-bottom: 1px solid var(--gray-100);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: #fff;
+    }
+    .biz-card-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--gray-900);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .card-foot {
+      padding: 10px 16px;
+      border-top: 1px solid var(--gray-100);
+      background: var(--gray-50);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--gray-500);
+    }
+
+    /* AI 分拣 KPI 4 桶 */
+    .bucket-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      padding: 12px 16px;
+      background: var(--gray-50);
+      border-bottom: 1px solid var(--gray-100);
+    }
+    .bucket-card {
+      background: #fff;
+      border: 1px solid var(--gray-200);
+      border-radius: 10px;
+      padding: 10px 12px;
+      text-align: left;
+      transition: all 0.15s;
+      cursor: pointer;
+    }
+    .bucket-card:hover { border-color: var(--blue-200); transform: translateY(-1px); }
+    .bucket-card.active { border-color: var(--blue-600); box-shadow: 0 0 0 2px var(--blue-50); }
+    .bucket-top { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; }
+    .bucket-num { font-size: 22px; font-weight: 700; margin: 4px 0 2px; line-height: 1.1; }
+    .bucket-desc { font-size: 11px; color: var(--gray-500); }
+
+    /* AI 提效横幅 */
+    .ai-banner {
+      padding: 9px 16px;
+      background: linear-gradient(90deg, var(--indigo-50), var(--blue-50));
+      border-bottom: 1px solid var(--indigo-200);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--indigo-600);
+    }
+
+    /* 体检项卡片（只展开异常/重点项） */
+    .check-list { padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+    .check-item {
+      border: 1px solid var(--gray-200);
+      border-radius: 10px;
+      padding: 11px 14px;
+      background: #fff;
+      transition: all 0.2s;
+    }
+    .check-item.level-red { border-color: var(--red-200); background: #fffafa; }
+    .check-item.level-amber { border-color: var(--amber-200); background: #fffdf5; }
+    .check-item.level-green { border-color: var(--green-200); background: #f8fff9; }
+    .check-item.ai-updated { box-shadow: 0 0 0 2px var(--indigo-200); border-color: var(--indigo-600); }
+
+    .check-row-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 6px;
+    }
+    .check-title { font-size: 13px; font-weight: 600; color: var(--gray-900); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .ai-finding {
+      font-size: 12px;
+      color: var(--gray-700);
+      background: rgba(255,255,255,0.85);
+      border: 1px dashed var(--gray-200);
+      border-radius: 8px;
+      padding: 7px 10px;
+      margin-top: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .ai-draft-opinion {
+      font-size: 12px;
+      color: var(--indigo-600);
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+    }
+
+    /* 正常项折叠条 */
+    .normal-collapse {
+      margin: 0 16px 12px;
+      border: 1px solid var(--green-200);
+      background: var(--green-50);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .normal-collapse-head {
+      padding: 9px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--green-600);
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    /* AI 拟办方案汇总盒 */
+    .proposal-box {
+      margin: 0 16px 14px;
+      border: 1px solid var(--blue-200);
+      background: var(--blue-50);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .proposal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--blue-700);
+    }
+
+    /* 表格 */
+    table.clean-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    table.clean-table th { text-align: left; padding: 8px 12px; background: var(--gray-50); color: var(--gray-500); font-weight: 500; border-bottom: 1px solid var(--gray-100); }
+    table.clean-table td { padding: 9px 12px; border-bottom: 1px solid var(--gray-100); color: var(--gray-700); }
+    table.clean-table tbody tr:last-child td { border-bottom: none; }
+    table.clean-table tbody tr:hover { background: #fafcff; }
+
+    /* 标签与按钮 */
+    .tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 500; white-space: nowrap; }
+    .tag-green { background: var(--green-50); color: var(--green-600); border: 1px solid var(--green-200); }
+    .tag-red { background: var(--red-50); color: var(--red-600); border: 1px solid var(--red-200); }
+    .tag-amber { background: var(--amber-50); color: var(--amber-600); border: 1px solid var(--amber-200); }
+    .tag-blue { background: var(--blue-50); color: var(--blue-600); border: 1px solid var(--blue-100); }
+    .tag-purple { background: var(--purple-50); color: var(--purple-600); border: 1px solid var(--purple-200); }
+    .tag-indigo { background: var(--indigo-50); color: var(--indigo-600); border: 1px solid var(--indigo-200); }
+    .tag-gray { background: var(--gray-100); color: var(--gray-500); border: 1px solid var(--gray-200); }
+
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 32px; padding: 0 13px; border-radius: 8px; font-size: 12px; font-weight: 500; transition: all 0.15s; }
+    .btn-primary { background: var(--blue-600); color: #fff; }
+    .btn-primary:hover { background: var(--blue-700); }
+    .btn-indigo { background: var(--indigo-600); color: #fff; }
+    .btn-indigo:hover { background: #4338ca; }
+    .btn-danger { background: var(--red-600); color: #fff; }
+    .btn-danger:hover { background: var(--red-700); }
+    .btn-default { background: #fff; border: 1px solid var(--gray-200); color: var(--gray-700); }
+    .btn-default:hover { background: var(--gray-50); border-color: var(--gray-300); }
+    .btn-link { color: var(--blue-600); padding: 2px 6px; height: auto; border-radius: 6px; font-size: 12px; }
+    .btn-link:hover { background: var(--blue-50); }
+
+    /* 快捷语音/指令芯片 */
+    .quick-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .chip {
+      font-size: 12px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: #fff;
+      border: 1px solid var(--indigo-200);
+      color: var(--indigo-600);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.15s;
+    }
+    .chip:hover { background: var(--indigo-50); }
+
+    /* 底部输入框 & L3 红色终签卡 */
+    .bottom-dock {
+      flex-shrink: 0;
+      padding: 8px 0 14px;
+      background: linear-gradient(to top, var(--gray-50) 85%, rgba(249,250,251,0));
+    }
+    .composer {
+      background: #fff;
+      border: 1px solid var(--gray-200);
+      border-radius: 14px;
+      padding: 9px 12px;
+      box-shadow: 0 2px 8px rgba(17, 24, 39, 0.05);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .composer input { flex: 1; border: none; outline: none; font-size: 14px; color: var(--gray-900); }
+
+    /* L3 红色终签卡 */
+    .l3-card {
+      background: #fff;
+      border: 2px solid var(--red-200);
+      border-radius: 14px;
+      box-shadow: 0 10px 28px rgba(220, 38, 38, 0.14);
+      overflow: hidden;
+    }
+    .l3-head {
+      padding: 10px 16px;
+      background: var(--red-50);
+      border-bottom: 1px solid var(--red-200);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--red-700);
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .l3-body {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 13px;
+    }
+
+    /* 右侧兜底精修抽屉 */
+    .drawer-mask { position: fixed; inset: 0; background: rgba(17,24,39,0.35); z-index: 50; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+    .drawer-mask.open { opacity: 1; pointer-events: auto; }
+    .drawer-panel {
+      position: fixed; top: 0; right: 0; bottom: 0; width: 840px; max-width: 92vw;
+      background: #fff; box-shadow: -8px 0 28px rgba(17,24,39,0.14); z-index: 60;
+      transform: translateX(100%); transition: transform 0.22s ease; display: flex; flex-direction: column;
+    }
+    .drawer-panel.open { transform: translateX(0); }
+    .drawer-head { padding: 14px 18px; border-bottom: 1px solid var(--gray-100); display: flex; align-items: flex-start; justify-content: space-between; }
+    .drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 18px; }
+    .drawer-foot { padding: 12px 18px; border-top: 1px solid var(--gray-100); display: flex; align-items: center; justify-content: space-between; }
+
+    .judge-switch { display: inline-flex; border: 1px solid var(--gray-200); border-radius: 7px; overflow: hidden; }
+    .judge-btn { padding: 4px 9px; font-size: 11px; color: var(--gray-500); }
+    .judge-btn.pass-active { background: var(--green-50); color: var(--green-600); font-weight: 600; }
+    .judge-btn.reject-active { background: var(--red-50); color: var(--red-600); font-weight: 600; }
+    .pm-input { width: 100%; border: 1px solid var(--gray-200); border-radius: 6px; padding: 5px 8px; font-size: 12px; outline: none; }
+    .pm-input:focus { border-color: var(--blue-600); }
+
+    .toast {
+      position: fixed; top: 70px; left: 50%; transform: translateX(-50%) translateY(-10px);
+      background: var(--gray-900); color: #fff; padding: 8px 16px; border-radius: 10px;
+      font-size: 12px; opacity: 0; pointer-events: none; transition: all 0.2s; z-index: 100;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+
+  <header class="proto-header">
+    <div class="proto-brand">
+      <span>华西项管 · AI 提效版审核智能体</span>
+      <span class="proto-badge">✨ AI 预审挑刺 + 拟办方案 + 零繁琐弹窗</span>
+    </div>
+    <div class="scene-tabs">
+      <button class="scene-tab active" id="tab1" onclick="scrollToId('sec1', 1)">① AI 智能分拣(56条)</button>
+      <button class="scene-tab" id="tab2" onclick="scrollToId('sec2', 2)">② AI 预审体检 + 拟办</button>
+      <button class="scene-tab" id="tab3" onclick="demoVoiceTweak()">③ 一句话微调方案</button>
+      <button class="scene-tab" id="tab4" onclick="demoCrossQuery()">④ 穿透追问原件/历史</button>
+      <button class="scene-tab" id="tab5" onclick="openL3Confirm()">⑤ 一键 L3 终签</button>
+    </div>
+  </header>
+
+  <main class="chat-shell">
+    <div class="chat-scroll" id="chatScroll">
+
+      <!-- ==================== 场景 1：AI 智能分拣 56 条待办 ==================== -->
+      <div id="sec1" class="msg-user">
+        <div class="user-bubble">我还有哪些处理事项？</div>
+      </div>
+
+      <div class="msg-ai">
+        <div class="ai-md">
+          您名下共有 <strong>56 条</strong>待审任务。我已按紧急度与风险为您自动分拣——建议<strong>优先处理 3 条二次重提任务</strong>（我已提前核对完它们上次退回项的补正情况），其余 37 条常规齐全任务可随后快速过审：
+        </div>
+
+        <section class="biz-card">
+          <div class="biz-card-head">
+            <div class="biz-card-title">
+              <span>⚡ AI 智能分拣驾驶舱</span>
+              <span class="tag tag-indigo">点击分桶秒切 · 无需等待 LLM</span>
+            </div>
+            <span style="font-size:12px; color:var(--gray-500);">传统后台需逐条翻 56 行 → AI 已分好优先级</span>
+          </div>
+
+          <div class="bucket-grid">
+            <button class="bucket-card active" onclick="selectBucket('returned', this)">
+              <div class="bucket-top"><span style="color:var(--red-600);">🔴 二次重提优先</span><span class="tag tag-red">最优先</span></div>
+              <div class="bucket-num" style="color:var(--red-600);">3</div>
+              <div class="bucket-desc">AI 已自动比对上次退回点</div>
+            </button>
+            <button class="bucket-card" onclick="selectBucket('overdue', this)">
+              <div class="bucket-top"><span style="color:var(--amber-600);">🟠 超期 ≥ 7 天</span><span class="tag tag-amber">需催办</span></div>
+              <div class="bucket-num" style="color:var(--amber-600);">12</div>
+              <div class="bucket-desc">最长已等待 12 天</div>
+            </button>
+            <button class="bucket-card" onclick="selectBucket('special', this)">
+              <div class="bucket-top"><span style="color:var(--purple-600);">🟣 特殊流程会签</span><span class="tag tag-purple">需选下级</span></div>
+              <div class="bucket-num" style="color:var(--purple-600);">4</div>
+              <div class="bucket-desc">已预推荐常用下级审批人</div>
+            </button>
+            <button class="bucket-card" onclick="selectBucket('clean', this)">
+              <div class="bucket-top"><span style="color:var(--green-600);">🟢 常规材料齐全</span><span class="tag tag-green">快速过审</span></div>
+              <div class="bucket-num" style="color:var(--green-600);">37</div>
+              <div class="bucket-desc">AI 预检均已取得、无空缺</div>
+            </button>
+          </div>
+
+          <table class="clean-table">
+            <thead>
+              <tr>
+                <th>任务名称</th>
+                <th style="width:240px;">AI 预检速报</th>
+                <th style="width:86px;">已等待</th>
+                <th style="width:120px; text-align:right;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="bucketTbody"></tbody>
+          </table>
+        </section>
+      </div>
+
+      <!-- ==================== 场景 2：AI 预审体检单 + 拟办方案 ==================== -->
+      <div id="sec2" class="msg-user">
+        <div class="user-bubble">帮我预审一下：南三高速公路项目_项目前期_前期配套文件</div>
+      </div>
+
+      <div class="msg-ai">
+        <div class="ai-md">
+          我已通读该台账的 <strong>12 项文件及历史审批轨迹</strong>：其中 <span class="hl-green">9 项材料齐全无异常</span>（已折叠并预填通过意见），<span class="hl-amber">1 项上次退回的附件已核验补齐红章</span>，仅剩 <span class="hl-red">2 项空缺需要您拍板</span>。以下是为您拟好的审核方案，确认无误可直接一键终签，无需手动填表：
+        </div>
+
+        <section class="biz-card" id="precheckCard">
+          <div class="ai-banner">
+            <div style="display:flex; align-items:center; gap:8px; font-weight:600;">
+              <span>🤖 AI 预审体检报告</span>
+              <span class="tag tag-indigo">已读 10 份 PDF + 3 条历史轨迹</span>
+            </div>
+            <span>⚡ 12 项压缩为 3 项重点复核 · 预计节省 12 分钟</span>
+          </div>
+
+          <div class="biz-card-head">
+            <div class="biz-card-title">
+              <span>南三高速公路项目_项目前期_前期配套文件</span>
+              <span class="mono" style="font-size:12px; color:var(--gray-500); font-weight:400;">HX-2026-0089</span>
+              <span class="tag tag-purple">特殊流程</span>
+              <span class="tag tag-blue">PM 审核</span>
+            </div>
+            <button class="btn-link" onclick="openRefineDrawer()">⤢ 展开完整 12 项微调 ▸</button>
+          </div>
+
+          <!-- 只突出展示 3 项需要人动脑子的条目 -->
+          <div class="check-list" id="focusCheckList"></div>
+
+          <!-- 其余 9 项无异常默认折叠 -->
+          <div class="normal-collapse">
+            <div class="normal-collapse-head" onclick="toggleNormalItems()">
+              <span>🟢 其余 9 项已自动核验无异常（文件齐全、文号金额与摘要一致，已预填“资料已复核，通过”）</span>
+              <span id="normalToggleText">展开核对 ▾</span>
+            </div>
+            <div id="normalItemsTable" class="hidden" style="background:#fff; border-top:1px solid var(--green-200);">
+              <table class="clean-table">
+                <tbody>
+                  <tr><td class="mono" style="width:36px;">#1</td><td style="font-weight:500;">可行性研究报告批复</td><td><span class="tag tag-green">AI核验通过</span></td><td>川发改基础〔2026〕418号，总投 12.4 亿与摘要一致</td></tr>
+                  <tr><td class="mono">#3</td><td style="font-weight:500;">环评批复文件</td><td><span class="tag tag-green">AI核验通过</span></td><td>生态环境厅签章齐全，无前置整改项</td></tr>
+                  <tr><td class="mono">#4</td><td style="font-weight:500;">社会稳定风险评估备案</td><td><span class="tag tag-green">AI核验通过</span></td><td>低风险等级，已盖属地政法委备案章</td></tr>
+                  <tr><td class="mono">#5-#9,#12</td><td style="font-weight:500;">设计审查资料等 6 项</td><td><span class="tag tag-green">AI核验通过</span></td><td>附件完整可预览，均自动预填默认 PM 意见</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- AI 完整拟办方案（核心提效点：全部预填好，一键采纳或一句话微调） -->
+          <div class="proposal-box" id="proposalBox">
+            <div class="proposal-head">
+              <span>✨ AI 拟办方案（已预填全部逐条意见，0 表单录入）</span>
+              <span class="tag tag-blue" id="proposalModeBadge">建议：部分通过（通过 11 · 退回 1）</span>
+            </div>
+            <div style="font-size:12px; color:var(--gray-700); line-height:1.6;" id="proposalSummary"></div>
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:4px;">
+              <span style="font-size:11px; color:var(--blue-700);">💡 可直接点右侧「采纳并终签」，或在下方说一句“把第2条也退回”由 AI 自动改方案</span>
+              <div style="display:flex; gap:8px;">
+                <button class="btn btn-default" onclick="openRefineDrawer()">🔧 不放心？开抽屉精修</button>
+                <button class="btn btn-indigo" onclick="openL3Confirm()">⚡ 采纳 AI 建议，直接终签 →</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- 动态追加区：用于演示「一句话微调」和「穿透追问」 -->
+      <div id="dynamicTurns" style="display:flex; flex-direction:column; gap:18px;"></div>
+
+    </div>
+
+    <!-- ==================== 底部区域：自由对话 + 快捷 AI 指令芯片 / L3 终签卡 ==================== -->
+    <div class="bottom-dock">
+      <div id="normalBottom">
+        <div class="quick-chips">
+          <button class="chip" onclick="demoVoiceTweak()">✨ 试试一句话微调：“第2条也退回，第11条意见写委婉点”</button>
+          <button class="chip" onclick="demoCrossQuery()">🔎 试试穿透追问：“查下可研批复总投资，和历史同类空缺怎么批的”</button>
+          <button class="chip" onclick="demoSwitchApprove()">🚀 试试改全部通过：“这单全放行吧，转王总和法务李经理”</button>
+        </div>
+        <div class="composer">
+          <input
+            type="text"
+            id="chatInput"
+            placeholder="直接说你想改什么，或追问附件/历史项目细节（无需点开繁琐表单）..."
+            onkeydown="if(event.key==='Enter') handleCustomInput()"
+          />
+          <button class="btn btn-primary" onclick="handleCustomInput()">发送</button>
+        </div>
+      </div>
+
+      <!-- L3 红色终签授权卡（唯一需要人工签字的不可逆门禁） -->
+      <div id="l3ConfirmBox" class="l3-card hidden">
+        <div class="l3-head">
+          <span>🛡️ L3 高危写操作终签确认（审核流推进不可逆）</span>
+          <span class="mono" style="font-size:11px;">仅此一步需人工签字</span>
+        </div>
+        <div class="l3-body">
+          <div id="l3SummaryHtml" style="background:var(--gray-50); border:1px solid var(--gray-200); border-radius:8px; padding:10px 12px; font-size:12px; line-height:1.65;"></div>
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+            <span style="font-size:11px; color:var(--gray-500);">确认后将直接写入华西项管平台并推送待办通知，无须重复填写表单</span>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-default" onclick="closeL3Confirm()">取消 / 返回修改</button>
+              <button class="btn btn-danger" onclick="executeFinalApprove()">✓ 仅本次允许并提交审核</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- 右侧兜底精修抽屉（20% 不放心或需要精细调整时才打开） -->
+  <div class="drawer-mask" id="drawerMask" onclick="closeDrawer()"></div>
+  <aside class="drawer-panel" id="refineDrawer">
+    <div class="drawer-head">
+      <div>
+        <strong style="font-size:15px; color:var(--gray-900);">🔧 人工兜底精修抽屉（已预填 AI 预审结果）</strong>
+        <div style="font-size:12px; color:var(--gray-500); margin-top:2px;">仅当您想亲自核对或手动修改某一条判定/意见时打开，平时可直接采纳 AI 建议</div>
+      </div>
+      <button style="font-size:18px; color:var(--gray-400); padding:2px 6px;" onclick="closeDrawer()">✕</button>
+    </div>
+    <div class="drawer-body thin-scroll" id="refineDrawerBody"></div>
+    <div class="drawer-foot">
+      <span style="font-size:12px; color:var(--gray-500);">修改后实时同步回 AI 拟办方案卡片</span>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-default" onclick="closeDrawer()">取消</button>
+        <button class="btn btn-primary" onclick="saveRefineDrawer()">保存精修并返回</button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    // ==================== 场景 1：AI 智能分拣 4 桶数据 ====================
+    const bucketData = {
+      returned: [
+        { name: '南三高速公路项目_项目前期_前期配套文件', aiNote: '上次退回项(#10)已核验补齐红章；另有 2 项空缺', days: '1天' },
+        { name: '宜攀高速支线_前期合规_环评批复备案', aiNote: '上次退回项(#3)已重传清晰扫描件，建议通过', days: '2天' },
+        { name: '绵九高速配套工程_设计审查_施工图批复', aiNote: '上次退回项仍缺审图章，AI 建议继续退回', days: '8天 🔴' }
+      ],
+      overdue: [
+        { name: '测试预警1105_其他_资产登记', aiNote: '已超期 12 天；材料齐全无空缺，可快速通过', days: '12天 🔴' },
+        { name: '申报2创建的项目_项目前期_企业决策文件', aiNote: '已超期 12 天；特殊流程，已预推荐王总审批', days: '12天 🔴' },
+        { name: '成渝中线联络线_项目前期_土地预审', aiNote: '已超期 9 天；1 项空缺但附受理回执', days: '9天 🔴' }
+      ],
+      special: [
+        { name: '南三高速公路项目_项目前期_前期配套文件', aiNote: '特殊流程 · 历史推荐下级：王总、法务部李经理', days: '1天' },
+        { name: '南三高速公路项目_项目实施_组织管理', aiNote: '特殊流程 · 材料齐全，推荐下级：工程部周总监', days: '1天' }
+      ],
+      clean: [
+        { name: '测试权限4_内控管理_日常培训', aiNote: 'AI 预检：4 份附件齐全无异常，建议直接通过', days: '1天' },
+        { name: '测试权限4_其他_项目按需自行上传', aiNote: 'AI 预检：2 份附件齐全无异常，建议直接通过', days: '1天' }
+      ]
+    };
+
+    function selectBucket(key, btn) {
+      document.querySelectorAll('.bucket-card').forEach(el => el.classList.remove('active'));
+      btn.classList.add('active');
+      renderBucketTable(key);
+    }
+
+    function renderBucketTable(key) {
+      const rows = bucketData[key] || [];
+      document.getElementById('bucketTbody').innerHTML = rows.map(r => `
+        <tr>
+          <td style="font-weight:500; color:var(--gray-900);">${r.name}</td>
+          <td style="color:var(--indigo-600); font-size:12px;">✨ ${r.aiNote}</td>
+          <td>${r.days}</td>
+          <td style="text-align:right;">
+            <button class="btn-link" onclick="scrollToId('sec2', 2); showToast('已加载 AI 预审体检报告')">AI 预审 →</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    // ==================== 场景 2：AI 预审重点 3 项 + 拟办方案状态 ====================
+    const proposal = {
+      mode: 'partial', // 'partial' | 'approve'
+      approvers: ['王总（分管副总）', '法务部 · 李经理'],
+      focusItems: [
+        {
+          rowNo: 10,
+          category: '招标代理委托协议',
+          tag: '上次退回 · 二次重提',
+          tagCls: 'tag-amber',
+          finding: '对比上次 PM 退回意见（“第 8 页缺乙方公章”）：AI 已核验新版《招标代理协议_盖章版.pdf》，第 8 页已补齐双方红章与签字日期。',
+          pass: true,
+          opinion: '上次退回的缺章问题已补正核实，资料完整，同意通过。',
+          updatedByVoice: false
+        },
+        {
+          rowNo: 2,
+          category: '用地批准书',
+          tag: '空缺 · 有受理回执',
+          tagCls: 'tag-amber',
+          finding: '虽未上传正式批文，但 AI 已读取可选附件《自然资源局受理回执.pdf》（文号川自然资受〔2026〕88号），预计 12 月中旬下发。',
+          pass: true,
+          opinion: '已核验自然资源局受理回执，同意先行通过，请在批文下发后 5 日内补录原件。',
+          updatedByVoice: false
+        },
+        {
+          rowNo: 11,
+          category: '施工图预算说明',
+          tag: '空缺 · 无佐证材料',
+          tagCls: 'tag-red',
+          finding: '当前为空缺且未附任何佐证文件，备注显示造价咨询仍在复核中，正式预算金额尚未锁定。',
+          pass: false,
+          opinion: '施工图预算说明尚未定稿且无前置佐证材料，暂退回待定稿后补齐重提。',
+          updatedByVoice: false
+        }
+      ]
+    };
+
+    function renderPrecheckCard() {
+      const listEl = document.getElementById('focusCheckList');
+      listEl.innerHTML = proposal.focusItems.map(it => {
+        const levelCls = !it.pass ? 'level-red' : (it.rowNo === 10 ? 'level-green' : 'level-amber');
+        const updCls = it.updatedByVoice ? 'ai-updated' : '';
+        return `
+          <div class="check-item ${levelCls} ${updCls}">
+            <div class="check-row-top">
+              <div class="check-title">
+                <span class="mono" style="color:var(--gray-400);">#${it.rowNo}</span>
+                <span>${it.category}</span>
+                <span class="tag ${it.tagCls}">${it.tag}</span>
+                ${it.updatedByVoice ? '<span class="tag tag-indigo">✨ 已按您的指令调整</span>' : ''}
+              </div>
+              <div>
+                ${it.pass
+                  ? '<span class="tag tag-green">AI 建议：✓ 通过</span>'
+                  : '<span class="tag tag-red">AI 建议：✕ 退回补正</span>'}
+              </div>
+            </div>
+            <div class="ai-finding">
+              <div><strong>🔍 AI 原件核验：</strong>${it.finding}</div>
+              <div class="ai-draft-opinion">
+                <strong style="flex-shrink:0;">✍️ 预填 PM 意见：</strong>
+                <span>「${it.opinion}」</span>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      const rejectItems = proposal.focusItems.filter(i => !i.pass);
+      const passCount = 12 - rejectItems.length;
+      const badge = document.getElementById('proposalModeBadge');
+      const summary = document.getElementById('proposalSummary');
+
+      if (proposal.mode === 'approve' || rejectItems.length === 0) {
+        badge.textContent = '拟办：审批通过（12 项全通过 · 流转下级会签）';
+        badge.className = 'tag tag-green';
+        summary.innerHTML = `
+          • <strong>审核动作：</strong>审批通过（特殊流程，自动流转至下级会签：<strong>${proposal.approvers.join('、')}</strong>）<br/>
+          • <strong>逐条 PM 意见：</strong>12 项均已按规则自动填妥（含 9 项默认通过意见 + 3 项针对性核验说明）
+        `;
+      } else {
+        badge.textContent = `拟办：部分通过（通过 ${passCount} 项 · 退回 ${rejectItems.length} 项）`;
+        badge.className = 'tag tag-amber';
+        summary.innerHTML = `
+          • <strong>审核动作：</strong>部分通过（固定退回发起人补正以下条目，其余 ${passCount} 项通过并保留预填 PM 意见）<br/>
+          • <strong>退回清单：</strong>${rejectItems.map(r => `<strong>#${r.rowNo} ${r.category}</strong>（${r.opinion}）`).join('；')}
+        `;
+      }
+    }
+
+    function toggleNormalItems() {
+      const box = document.getElementById('normalItemsTable');
+      const txt = document.getElementById('normalToggleText');
+      const hidden = box.classList.toggle('hidden');
+      txt.textContent = hidden ? '展开核对 ▾' : '收起正常项 ▴';
+    }
+
+    // ==================== 场景 3：一句话微调（零弹窗改方案） ====================
+    function demoVoiceTweak() {
+      setActiveTab(3);
+      proposal.mode = 'partial';
+      const item2 = proposal.focusItems.find(i => i.rowNo === 2);
+      const item11 = proposal.focusItems.find(i => i.rowNo === 11);
+      item2.pass = false;
+      item2.opinion = '请补充省厅正式用地批准书，或明确下发节点后再行申报。';
+      item2.updatedByVoice = true;
+      item11.pass = false;
+      item11.opinion = '辛苦待造价咨询定稿施工图预算说明后一并补齐，感谢配合！';
+      item11.updatedByVoice = true;
+      renderPrecheckCard();
+
+      appendTurn(
+        '第 2 条也退回吧，第 11 条的退回意见帮我写委婉一点。',
+        `好的，已直接为您更新拟办方案（无需打开表单手动改）：<br/>
+        • <strong>#2 用地批准书</strong>：已调整为 <span class="hl-red">✕ 退回补正</span>（意见：“${item2.opinion}”）<br/>
+        • <strong>#11 施工图预算说明</strong>：退回意见已润色为更委婉口径（“${item11.opinion}”）<br/>
+        当前汇总：<strong>部分通过（通过 10 项 · 退回 2 项）</strong>。确认无误请直接点下方按钮进入终签：`,
+        `<div style="display:flex; gap:8px; margin-top:4px;">
+          <button class="btn btn-indigo" onclick="openL3Confirm()">⚡ 确认方案，直接 L3 终签 →</button>
+          <button class="btn btn-default" onclick="openRefineDrawer()">🔧 抽屉核对全部 12 项</button>
+        </div>`
+      );
+      showToast('✨ AI 已按一句话指令更新方案，全程 0 表单弹窗');
+    }
+
+    // ==================== 场景 4：穿透追问原件与历史 ====================
+    function demoCrossQuery() {
+      setActiveTab(4);
+      appendTurn(
+        '查一下第 1 项可研批复里的总投资金额，另外之前同类项目用地批准书空缺领导是怎么批的？',
+        `已为您穿透检索附件原件与历史已办审批库：<br/>
+        1. <strong>原件核对（《南三高速_可研批复.pdf》第 3 页）</strong>：批复总投资为 <strong>12.40 亿元</strong>（静态投资 11.65 亿 + 建设期利息 0.75 亿），与台账摘要完全一致，较同类双向四车道项目造价处于合理区间。<br/>
+        2. <strong>历史同类案例参考</strong>：上月「成渝中线联络线」用地批准书空缺但附省厅受理回执时，PM 与分管领导均按<strong>「附条件通过，要求下阶段补录原件」</strong>放行。<br/>
+        <span style="color:var(--gray-500); font-size:12px;">（传统后台需切 4 个菜单翻 PDF 和历史单据，此处原地 3 秒出答案，不打断当前审核）</span>`,
+        `<div style="display:flex; gap:8px; margin-top:4px;">
+          <button class="btn btn-default" onclick="demoSwitchApprove()">🚀 既然历史都放行，那这单全部通过并转王总</button>
+        </div>`
+      );
+    }
+
+    function demoSwitchApprove() {
+      proposal.mode = 'approve';
+      proposal.focusItems.forEach(i => { i.pass = true; i.updatedByVoice = true; });
+      proposal.focusItems.find(i => i.rowNo === 11).opinion = '同意先行通过，预算定稿后请于本周五前补录台账。';
+      renderPrecheckCard();
+
+      appendTurn(
+        '这单全部放行吧，转给王总和法务部李经理会签。',
+        `已为您切换为 <strong>✅ 审批通过（特殊流程）</strong>，并自动填妥 12 项 PM 意见与下级会签人（<strong>王总、法务部李经理</strong>）。<br/>
+        确认无误即可直接终签，无需弹窗逐项操作：`,
+        `<div style="display:flex; gap:8px; margin-top:4px;">
+          <button class="btn btn-indigo" onclick="openL3Confirm()">⚡ 立即 L3 终签并推进至王总、李经理 →</button>
+        </div>`
+      );
+    }
+
+    function handleCustomInput() {
+      const inp = document.getElementById('chatInput');
+      const txt = inp.value.trim();
+      if (!txt) return;
+      inp.value = '';
+      appendTurn(txt, `已收到您的指令「${txt}」——演示模式已将其同步至当前预审上下文，您可继续微调或点击上方快捷场景体验。`, '');
+    }
+
+    function appendTurn(userText, aiHtml, extraActionsHtml) {
+      const wrap = document.getElementById('dynamicTurns');
+      const block = document.createElement('div');
+      block.style.display = 'flex';
+      block.style.flexDirection = 'column';
+      block.style.gap = '12px';
+      block.innerHTML = `
+        <div class="msg-user"><div class="user-bubble">${userText}</div></div>
+        <div class="msg-ai">
+          <div class="ai-md">${aiHtml}</div>
+          ${extraActionsHtml || ''}
+        </div>
+      `;
+      wrap.appendChild(block);
+      const scroller = document.getElementById('chatScroll');
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+    }
+
+    // ==================== 场景 5：L3 红色终签卡 ====================
+    function openL3Confirm() {
+      setActiveTab(5);
+      const rejectItems = proposal.focusItems.filter(i => !i.pass);
+      const box = document.getElementById('l3SummaryHtml');
+      if (proposal.mode === 'approve' || rejectItems.length === 0) {
+        box.innerHTML = `
+          <div><strong>操作类型：</strong><span class="tag tag-green">审批通过（approveTask）</span></div>
+          <div><strong>目标任务：</strong>南三高速公路项目_项目前期_前期配套文件（HX-2026-0089）</div>
+          <div><strong>下级会签人：</strong>${proposal.approvers.join('、')}</div>
+          <div><strong>PM 逐条意见：</strong>12 项均已校验通过（已自动附齐每条意见）</div>
+        `;
+      } else {
+        box.innerHTML = `
+          <div><strong>操作类型：</strong><span class="tag tag-amber">部分通过（partialApproveLedger）</span></div>
+          <div><strong>目标任务：</strong>南三高速公路项目_项目前期_前期配套文件（HX-2026-0089）</div>
+          <div><strong>判定汇总：</strong>通过 ${12 - rejectItems.length} 项 ｜ <span class="hl-red">退回 ${rejectItems.length} 项（固定退回发起人补正）</span></div>
+          <div><strong>退回明细：</strong>${rejectItems.map(r => `#${r.rowNo} ${r.category}：「${r.opinion}」`).join('<br/>')}</div>
+        `;
+      }
+      document.getElementById('normalBottom').classList.add('hidden');
+      document.getElementById('l3ConfirmBox').classList.remove('hidden');
+    }
+
+    function closeL3Confirm() {
+      document.getElementById('l3ConfirmBox').classList.add('hidden');
+      document.getElementById('normalBottom').classList.remove('hidden');
+    }
+
+    function executeFinalApprove() {
+      closeL3Confirm();
+      appendTurn(
+        '【L3 终签确认】仅本次允许并提交审核',
+        `✅ <strong>审核已成功提交并写入华西项管平台！</strong><br/>
+        • 本次全程耗时约 <strong>30 秒</strong>（0 次繁琐空白表录入）。<br/>
+        • 您名下还有 <strong>2 条优先二次重提任务</strong>待审，是否让我立刻为您预审下一条《宜攀高速支线_前期合规_环评批复备案》？`,
+        `<div style="display:flex; gap:8px; margin-top:4px;">
+          <button class="btn btn-primary" onclick="showToast('演示：开始自动预审下一条待办！')">⚡ 立即预审下一条</button>
+        </div>`
+      );
+    }
+
+    // ==================== 右侧兜底精修抽屉 ====================
+    function openRefineDrawer() {
+      const body = document.getElementById('refineDrawerBody');
+      body.innerHTML = `
+        <table class="clean-table" style="border:1px solid var(--gray-200); border-radius:10px; overflow:hidden;">
+          <thead>
+            <tr>
+              <th style="width:44px;">#</th>
+              <th style="width:22%;">文件类别</th>
+              <th style="width:130px;">审核状态</th>
+              <th>项目经理意见（AI 已预填，可直接微调）</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${proposal.focusItems.map((it, idx) => `
+              <tr>
+                <td class="mono">#${it.rowNo}</td>
+                <td style="font-weight:500;">${it.category}</td>
+                <td>
+                  <div class="judge-switch">
+                    <button class="judge-btn ${it.pass ? 'pass-active' : ''}" onclick="toggleRefinePass(${idx}, true)">✓ 通过</button>
+                    <button class="judge-btn ${!it.pass ? 'reject-active' : ''}" onclick="toggleRefinePass(${idx}, false)">✕ 退回</button>
+                  </div>
+                </td>
+                <td>
+                  <input class="pm-input" value="${it.opinion.replace(/"/g, '&quot;')}" oninput="proposal.focusItems[${idx}].opinion=this.value" />
+                </td>
+              </tr>
+            `).join('')}
+            <tr>
+              <td class="mono">其余9项</td>
+              <td style="color:var(--gray-500);">可研/环评/设计审查等</td>
+              <td><span class="tag tag-green">✓ 全部通过</span></td>
+              <td style="color:var(--gray-400);">默认：资料已复核，通过</td>
+            </tr>
+          </tbody>
+        </table>
+      `;
+      document.getElementById('drawerMask').classList.add('open');
+      document.getElementById('refineDrawer').classList.add('open');
+    }
+
+    function toggleRefinePass(idx, val) {
+      proposal.focusItems[idx].pass = val;
+      proposal.focusItems[idx].updatedByVoice = true;
+      openRefineDrawer();
+    }
+
+    function saveRefineDrawer() {
+      proposal.mode = proposal.focusItems.some(i => !i.pass) ? 'partial' : 'approve';
+      renderPrecheckCard();
+      closeDrawer();
+      showToast('已同步精修结果回 AI 拟办方案');
+    }
+
+    function closeDrawer() {
+      document.getElementById('drawerMask').classList.remove('open');
+      document.getElementById('refineDrawer').classList.remove('open');
+    }
+
+    // ==================== 工具函数 ====================
+    function setActiveTab(n) {
+      [1,2,3,4,5].forEach(i => document.getElementById(`tab${i}`).classList.toggle('active', i === n));
+    }
+    function scrollToId(id, tab) {
+      setActiveTab(tab);
+      const el = document.getElementById(id);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2500);
+    }
+
+    renderBucketTable('returned');
+    renderPrecheckCard();
+  </script>
+</body>
+</html>

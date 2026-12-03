@@ -1,9 +1,14 @@
 package com.llmetor.dataagent.dataagent.agent;
 
+import com.llmetor.dataagent.dataagent.action.fill.PrefillFillFormTool;
 import com.llmetor.dataagent.dataagent.file.FileManageService;
+import com.llmetor.dataagent.dataagent.hitl.DecisionService;
 import com.llmetor.dataagent.dataagent.mcp.McpClientRegistry;
 import com.llmetor.dataagent.dataagent.mcp.McpServerManager;
 import com.llmetor.dataagent.dataagent.model.ChatModelManager;
+import com.llmetor.dataagent.memory.hook.MemoryCaptureCollector;
+import com.llmetor.dataagent.memory.hook.MemoryPromptContributor;
+import com.llmetor.dataagent.memory.hook.MemoryToolProvider;
 import com.llmetor.dataagent.dataagent.prompt.SessionFilesPromptBuilder;
 import com.llmetor.dataagent.dataagent.prompt.SystemPrompt;
 import com.llmetor.dataagent.dataagent.prompt.UserContextBuilder;
@@ -27,6 +32,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
@@ -84,11 +90,16 @@ public class DodoAgent {
             4. `call_declarant_resubmit`（驳回重提专员）：**仅用于重提办理**——查询我被驳回需修改重提的待办任务、查看驳回原因、暂存修改与重新提审。
 
             ## 严格调度铁律
-            - **问数统计直达数据分析**：凡涉及「多少、几个、统计、汇总、总共、占比、分布、上报了多少、审核了多少」等查数问题，**必须第一步直接委派 `call_data_analysis`**，严禁先派给填报/重提/审核专员！
+            - **未知简称/历史规矩先查记忆**：若当前已挂载 `memory_search` 等长期记忆工具，且用户使用了未知的项目简称/代称（如「老王一号项目」「暗号」等），或提及「按之前规矩/老习惯/上次说的/之前原话」，**必须先调用 `memory_search`（回溯原话则调 `memory_search_history`，查场景规范调 `memory_read_scene`）补全项目全称或历史偏好线索**，再委派对应垂类专员（并将解析后的项目全称/线索一并附在 `task` 中）。
+            - **问数统计直达数据分析**：凡涉及「多少、几个、统计、汇总、总共、占比、分布、上报了多少、审核了多少」等查数问题，**必须第一步直接委派 `call_data_analysis`**（遇到未知简称先查 `memory_search` 再委派），严禁先派给填报/重提/审核专员！
             - **收口止损原则**：当 `call_data_analysis` 已给出明确统计结论与口径时，直接整理回答用户，**严禁为"交叉核对"或"逐项展开明细"而追加新一轮全表探查**；同一意图子专员若超时或失败，最多换用更精简的任务描述降级重试 1 次，严禁连续多次重试。
             - **闲聊/通用问候直答**：如果用户只是打招呼、问你是谁或能做什么，请直接友好回答，**严禁调用任何工具或子专员**！
-            - **自包含交接**：调用 `call_*` 专员时，`task` 参数必须自包含，原样带上用户原文中的项目名、阶段、筛选条件及 `[业务文件已上传]` 等信息，不要省略关键实体。
-            - **HITL 卡片去暗号化**：子专员弹出选择卡（`ask_user_question`）、计划确认卡（`confirm_plan`）或高危授权卡（`PERMISSION`）时，前端会自动呈现交互卡片。你只需简短引导用户在卡片上操作，**严禁输出「请回复序号 A1 / 手打确认令牌」等旧时代文案，也严禁擅自替用户代签**；当收到【系统审批通知】提示用户已批准或拒绝某决策单时，按通知内容如实委派对应专员继续或结合拒绝理由调整方案。
+            - **纯偏好/规则交代直答**：如果用户只是交代个人偏好、汇报口径、项目简称别名或审核规则变更（如「记一下…」「以后…」「新制度下来了…」），且**未要求**立刻查数、填报或审核具体任务，请直接友好确认已记住（后台会自动沉淀到长期记忆），**严禁强行委派垂类专员查任务或弹出填报/审核卡片**！
+            - **自包含交接**：调用 `call_*` 专员时，`task` 参数必须自包含，原样带上用户原文中的项目名、阶段、筛选条件、`[业务文件已上传]` 及通过 `memory_search` 查到的项目全称/偏好线索，不要省略关键实体。**task 必须是「用户原话 + 用户明确给出的实体/记忆线索」，宁短勿长（通常 1~2 句、≤100 字）**。严禁：①添加用户原话没有的范围/维度/状态分类/输出格式要求（如「覆盖全部项目」「每个项目下的节点清单」「草稿/已完成/待提交状态」「汇总表」「优先级建议」）；②复述用户身份、角色、权限等上下文（专员已自带）；③**替专员规定查询步骤或执行指令——严禁追加「请拉起审核办理卡片」「请弹卡」「请直接执行」等执行层命令**（交互节奏与卡片完全由专员自身 SOP 决定）。示例：用户说「我要处理任务」→ task 就原样写「我要处理任务」；用户说「我想填报资料、但是我不知道要填哪些，帮我梳理下」→ task 就写「用户想填报资料，但不知道要填哪些，请帮他梳理」，**不要**写成「帮我梳理并拉起填报卡片」。
+            - **已停止轮次不串味**：若历史上下文中上一轮出现「本轮执行已被用户手动停止」，说明用户已主动放弃该轮未完成的查询或任务。随后发来的新消息（尤其是「第一条/第二条」「换个任务」等简短导航指令）必须独立基于最近一次**已完成**的有效对话或列表理解，**严禁**把已手动停止轮次的关键词、项目简称或筛选条件拼入新委派的 `task`。
+            - **模糊待办意图分流**：用户泛泛说「我要处理任务/有什么待办/去办理」且未指明审核还是重提时，**先委派 `call_reviewer_workflow`**（task 原话转述）；若专员反馈没有待审任务，或用户后续提到「被驳回/重提/改了再交」，再委派 `call_declarant_resubmit`。严禁同时连派多个专员或替用户猜一种。
+            - **HITL 卡片去暗号化与直达工作台**：子专员弹出选择卡（`ask_user_question`）、计划确认卡（`confirm_plan`）、填报向导卡（`open_fill_locator` / `open_fill_form`）、审核工作台卡（`open_review_workbench`）或高危授权卡（`PERMISSION`）时，前端会自动呈现交互卡片。你只需简短引导用户在卡片上操作，**严禁输出「请回复序号 A1 / 手打确认令牌」等旧时代文案，也严禁擅自替用户代签**；当收到【系统审批通知】或卡片续跑提示时，按通知内容如实委派对应专员继续或结合拒绝理由调整方案。当审核专员已展示待审列表卡或台账详情卡（`UI_BLOCK`）时，你的回复正文必须严格控制在 **1~2 句极简摘要（≤60 字）**，**严禁**扩写成分点清单或复述卡片已有信息。当用户点击「开始审核该任务（taskId=...）」时，直接委派 `call_reviewer_workflow` 打开审核工作台，**严禁**前置调用 `ask_user_question` 弹窗追问。
+            - **表单/工作台挂起期对话协同**：若上下文中出现 `<当前正打开的资料填报表单>`，说明用户正在表单卡片填报某节点资料。若用户在补充/修改该表单字段（如「4~6都不涉及」「第2项改成空缺」或上传业务文件指定类别），**必须直接委派 `call_declarant_fill`（在 task 中带上原话与 decisionId）由其调用 `prefill_fill_form`**；若上下文中出现 `<当前正打开的审核工作台>`，说明用户正在审核工作台卡片审阅。若用户在追问附件细节、要求润色总体/驳回意见或调整某条判定，**必须直接委派 `call_reviewer_workflow`（在 task 中带上原话与 decisionId）由其调用 `prefill_review_workbench`**；若用户明确说「不填了/不审了/取消」或询问无关话题，再按正常意图调度。
             - **跨领域复合任务**：若用户一次需求横跨多个领域（如先查数再填报），你可以先用 `TodoWrite` 制定宏观步骤，再按顺序委派对应专员并汇总最终结论。
             """;
 
@@ -108,8 +119,10 @@ public class DodoAgent {
     private final AgentxSessionStore sessionStore;
     /** 旧轨 trace 审计（系统三表，照旧写不动——D1） */
     private final TraceManager traceManager;
-    /** 新轨组合采集器（旧 TraceManager + 监控自有表 MonitorTraceCollector 双写——D2/D5） */
+    /** 新轨组合采集器（旧 TraceManager + 监控自有表 MonitorTraceCollector + 长期记忆采集） */
     private final TraceCollector traceCollector;
+    /** 子 Agent 专用采集器（仅 TraceManager + MonitorTraceCollector，避免 multi 模式下同轮次与主路由双重蒸馏） */
+    private final TraceCollector subAgentTraceCollector;
     private final PauseStateStore pauseStateStore;
     private final UserContextBuilder userContextBuilder;
     private final FileManageService fileManageService;
@@ -120,6 +133,10 @@ public class DodoAgent {
     private final SubAgentRegistry subAgentRegistry;
     /** M-SA4：默认架构模式（single / multi） */
     private final String defaultAgentMode;
+    private final DecisionService decisionService;
+    private final PrefillFillFormTool prefillFillFormTool;
+    private final MemoryPromptContributor memoryPromptContributor;
+    private final MemoryToolProvider memoryToolProvider;
     /** 常驻工具层：每请求工具清单必带（lookupGlossary + todoWrite） */
     private final List<ToolCallback> residentTools;
     /** 延迟工具注册表：SQL 六工具 + MCP ALWAYS 型工具（LLM 经 tool_search 发现） */
@@ -157,10 +174,15 @@ public class DodoAgent {
                      com.llmetor.dataagent.dataagent.tools.AnalyzeFileTool analyzeFileTool,
                      SkillManager skillManager,
                      SubAgentRegistry subAgentRegistry,
+                     DecisionService decisionService,
+                     PrefillFillFormTool prefillFillFormTool,
                      List<ToolCallback> dataResidentTools,
                      com.llmetor.dataagent.dataagent.config.DataAgentToolsConfig.DeferredToolCandidates dataDeferredToolCandidates,
                      McpClientRegistry mcpRegistry,
                      com.llmetor.miniagentx.context.ContextPolicy contextPolicy,
+                     ObjectProvider<MemoryPromptContributor> memoryPromptProvider,
+                     ObjectProvider<MemoryToolProvider> memoryToolProvider,
+                     ObjectProvider<MemoryCaptureCollector> memoryCaptureProvider,
                      @Value("${data-agent.agent.mode:single}") String defaultAgentMode,
                      @Value("${data-agent.agent.max-rounds:100}") int maxRounds,
                      @Value("${data-agent.agent.retry-interval-ms:3000}") long retryIntervalMs,
@@ -182,7 +204,16 @@ public class DodoAgent {
         // Step 3 找到异常（03 方案 §4）：终态后挂异常检测派发器（closeSession → 异步检测）
         var monitorCollector = new com.llmetor.dataagent.dataagent.monitor.MonitorTraceCollector(dataSource);
         monitorCollector.setDetectDispatcher(detectDispatcher);
-        this.traceCollector = new CompositeTraceCollector(List.of(traceManager, monitorCollector));
+        List<TraceCollector> subCollectors = List.of(traceManager, monitorCollector);
+        this.subAgentTraceCollector = new CompositeTraceCollector(subCollectors);
+        List<TraceCollector> collectors = new ArrayList<>(subCollectors);
+        MemoryCaptureCollector memoryCollector = memoryCaptureProvider != null ? memoryCaptureProvider.getIfAvailable() : null;
+        if (memoryCollector != null) {
+            collectors.add(memoryCollector);
+        }
+        this.traceCollector = new CompositeTraceCollector(collectors);
+        this.memoryPromptContributor = memoryPromptProvider != null ? memoryPromptProvider.getIfAvailable() : null;
+        this.memoryToolProvider = memoryToolProvider != null ? memoryToolProvider.getIfAvailable() : null;
         this.pauseStateStore = pauseStateStore;
         this.userContextBuilder = userContextBuilder;
         this.fileManageService = fileManageService;
@@ -190,6 +221,8 @@ public class DodoAgent {
         this.analyzeFileTool = analyzeFileTool;
         this.skillManager = skillManager;
         this.subAgentRegistry = subAgentRegistry;
+        this.decisionService = decisionService;
+        this.prefillFillFormTool = prefillFillFormTool;
         this.defaultAgentMode = defaultAgentMode;
         this.residentTools = List.copyOf(dataResidentTools);
         // 延迟层：SQL 六工具（业务候选）静态注册；MCP 工具由 syncMcpToolsIfNeeded 按版本动态增删
@@ -399,9 +432,21 @@ public class DodoAgent {
         if (userCtx != null && !userCtx.isBlank()) {
             prompt.append("\n\n---\n\n").append(userCtx);
         }
+        String memCtx = buildMemoryPrompt(userId, conversationId, "router");
+        if (!memCtx.isBlank()) {
+            prompt.append("\n\n---\n\n").append(memCtx);
+        }
         String filesCtx = sessionFilesPromptBuilder.build(conversationId, fileIds);
         if (filesCtx != null && !filesCtx.isBlank()) {
             prompt.append("\n\n---\n\n").append(filesCtx);
+        }
+        String activeFillFormCtx = decisionService.buildActiveFillFormPrompt(conversationId, userId);
+        if (activeFillFormCtx != null && !activeFillFormCtx.isBlank()) {
+            prompt.append("\n\n---\n\n").append(activeFillFormCtx);
+        }
+        String activeReviewCtx = decisionService.buildActiveReviewWorkbenchPrompt(conversationId, userId);
+        if (activeReviewCtx != null && !activeReviewCtx.isBlank()) {
+            prompt.append("\n\n---\n\n").append(activeReviewCtx);
         }
         if (skillName != null && !skillName.isBlank()) {
             String mappedTool = SubAgentRegistry.SKILL_TO_TOOL.get(skillName);
@@ -416,11 +461,12 @@ public class DodoAgent {
         routerTools.addAll(subAgentRegistry.buildSubAgentTools(
                 userId, conversationId, fileIds, resolvedModel, thinkingOffParam, thinkingMode,
                 maxRounds, retryIntervalMs, taskManager, dataSource, sessionStore,
-                traceCollector, pauseStateStore, contextPolicy, loopGuardConfig));
+                subAgentTraceCollector, pauseStateStore, contextPolicy, loopGuardConfig));
         routerTools.add(subAgentRegistry.cancelConfirmTool());
         routerTools.add(subAgentRegistry.todoWriteTool());
         routerTools.add(subAgentRegistry.askUserQuestionTool());
         routerTools.add(subAgentRegistry.confirmPlanTool());
+        routerTools.addAll(memoryToolsFor(userId, "router"));
 
         // 非垂类扩展技能保留给主路由 SkillsTool（如 skill-creator 等）
         List<String> extSkillDirs = skillManager.getEnabledSkillDirs().stream()
@@ -504,6 +550,18 @@ public class DodoAgent {
         String instructions = SystemPrompt.build(userContextBuilder.build(userId))
                 + "\n\n---\n\n"
                 + sessionFilesPromptBuilder.build(conversationId, fileIds);
+        String memCtx = buildMemoryPrompt(userId, conversationId, "single");
+        if (!memCtx.isBlank()) {
+            instructions = instructions + "\n\n---\n\n" + memCtx;
+        }
+        String activeFillFormCtx = decisionService.buildActiveFillFormPrompt(conversationId, userId);
+        if (activeFillFormCtx != null && !activeFillFormCtx.isBlank()) {
+            instructions = instructions + "\n\n---\n\n" + activeFillFormCtx;
+        }
+        String activeReviewCtx = decisionService.buildActiveReviewWorkbenchPrompt(conversationId, userId);
+        if (activeReviewCtx != null && !activeReviewCtx.isBlank()) {
+            instructions = instructions + "\n\n---\n\n" + activeReviewCtx;
+        }
         // 斜杠指定技能：追加优先加载指令段（放末尾，recency 最强）
         if (skillName != null) {
             instructions = instructions + "\n\n---\n\n" + USER_SKILL_DIRECTIVE.formatted(skillName);
@@ -526,7 +584,7 @@ public class DodoAgent {
                 // 空/失效回退默认，库空回退 yml 兜底 bean（老请求零破坏）
                 .chatModel(chatModelManager.resolve(modelCode, chatModel))
                 .instructions(instructions)
-                .tools(availableTools(conversationId, online, skillName))
+                .tools(availableTools(conversationId, userId, online, skillName))
                 // M7 延迟工具发现：SQL 六工具 + 图表工具经 tool_search 按需发现
                 .deferredTools(deferredRegistry)
                 // M7 上下文压缩：策略 yml 可配（默认 100 条/90K token 触发）
@@ -559,9 +617,12 @@ public class DodoAgent {
      * analyzeFile（会话有文件）+ MCP 联网工具（online 且 ONLINE_TOGGLE 型已连通）。
      * SQL 六工具与 MCP ALWAYS 型工具已入延迟层（deferredRegistry），首轮不下发，由 tool_search 发现。
      */
-    private List<ToolCallback> availableTools(String conversationId, boolean online, String skillName) {
+    private List<ToolCallback> availableTools(String conversationId, Long userId, boolean online, String skillName) {
         syncMcpToolsIfNeeded();
         List<ToolCallback> merged = new ArrayList<>(residentTools);
+        if (userId != null && decisionService.findActivePendingFillForm(conversationId, userId) != null) {
+            merged.addAll(List.of(ToolCallbacks.from(prefillFillFormTool)));
+        }
 
         // SkillsTool 每请求重建：getEnabledSkillDirs 实时查，停用立即生效；无启用技能不注册。
         // 斜杠指定技能时只装该技能（LLM 可见清单只剩它，无从跑偏）；
@@ -588,7 +649,37 @@ public class DodoAgent {
         if (online && !onlineTools.isEmpty()) {
             merged.addAll(onlineTools);
         }
+        merged.addAll(memoryToolsFor(userId, "single"));
         return List.copyOf(merged);
+    }
+
+    private String buildMemoryPrompt(Long userId, String conversationId, String agentCode) {
+        if (memoryPromptContributor == null || userId == null) {
+            return "";
+        }
+        try {
+            return memoryPromptContributor.build(currentTenantIdStr(), userId.toString(), conversationId, agentCode);
+        } catch (Exception e) {
+            log.warn("[data-agent] 长期记忆提示词构建失败（降级忽略）: {}", e.getMessage());
+            return "";
+        }
+    }
+
+    private List<ToolCallback> memoryToolsFor(Long userId, String agentCode) {
+        if (memoryToolProvider == null || userId == null) {
+            return List.of();
+        }
+        try {
+            return memoryToolProvider.toolsFor(currentTenantIdStr(), userId.toString(), agentCode);
+        } catch (Exception e) {
+            log.warn("[data-agent] 长期记忆工具装配失败（降级忽略）: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    private static String currentTenantIdStr() {
+        Long tid = com.llmetor.dataagent.auth.HuaxiAuthContext.getTenantIdOrNull();
+        return tid == null ? "0" : tid.toString();
     }
 
     /** 三层装配速览（/agent/capabilities 用）：常驻/延迟/联网三层工具名清单 */

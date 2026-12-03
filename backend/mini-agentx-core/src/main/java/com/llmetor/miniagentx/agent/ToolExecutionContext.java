@@ -23,8 +23,10 @@ public final class ToolExecutionContext {
 
     public record ContextInfo(
             String rootConversationId,
+            String rootSessionId,
             String conversationId,
             String toolCallId,
+            String toolName,
             String agentCode,
             Consumer<AgentStreamEvent> stepEmitter,
             HitlQueueInfo queueInfo,
@@ -40,7 +42,7 @@ public final class ToolExecutionContext {
 
     public static void set(RunnableParams params, String conversationId, String toolCallId,
                            Consumer<AgentStreamEvent> stepEmitter) {
-        set(params, conversationId, toolCallId, stepEmitter, null, null, null, null);
+        set(params, conversationId, toolCallId, null, stepEmitter, null, null, null, null, null);
     }
 
     public static void set(RunnableParams params, String conversationId, String toolCallId,
@@ -49,10 +51,28 @@ public final class ToolExecutionContext {
                            String resumeDecisionId,
                            Consumer<String> preParkSaver,
                            AtomicBoolean rejectAllFlag) {
+        set(params, conversationId, toolCallId, null, stepEmitter, queueInfo, resumeDecisionId,
+                preParkSaver, rejectAllFlag, null);
+    }
+
+    /**
+     * 完整上下文（UI_BLOCK 需要 toolName 与 rootSessionId 供持久化归轮）。
+     *
+     * @param rootSessionId 当前执行会话 ID；子 Agent 取 parentSessionId（根会话轮次），
+     *                      保证内嵌业务卡历史回放时挂到正确的问答轮
+     */
+    public static void set(RunnableParams params, String conversationId, String toolCallId,
+                           String toolName,
+                           Consumer<AgentStreamEvent> stepEmitter,
+                           HitlQueueInfo queueInfo,
+                           String resumeDecisionId,
+                           Consumer<String> preParkSaver,
+                           AtomicBoolean rejectAllFlag,
+                           String rootSessionId) {
         String rootConvId = params != null ? params.effectiveRootConversationId() : conversationId;
         String agentCode = params != null ? params.getAgentCode() : null;
-        HOLDER.set(new ContextInfo(rootConvId, conversationId, toolCallId, agentCode, stepEmitter,
-                queueInfo, resumeDecisionId, preParkSaver, rejectAllFlag));
+        HOLDER.set(new ContextInfo(rootConvId, rootSessionId, conversationId, toolCallId, toolName,
+                agentCode, stepEmitter, queueInfo, resumeDecisionId, preParkSaver, rejectAllFlag));
     }
 
     public static ContextInfo get() {
@@ -81,6 +101,30 @@ public final class ToolExecutionContext {
     public static String currentToolCallId() {
         ContextInfo info = HOLDER.get();
         return info != null ? info.toolCallId() : null;
+    }
+
+    public static String currentToolName() {
+        ContextInfo info = HOLDER.get();
+        return info != null ? info.toolName() : null;
+    }
+
+    public static String currentRootSessionId() {
+        ContextInfo info = HOLDER.get();
+        return info != null ? info.rootSessionId() : null;
+    }
+
+    /**
+     * 发射消息流内嵌非阻塞业务卡（UI_BLOCK）。不创建决策单、不触发 PAUSED，
+     * 事件随当前流下发并由服务端按 assistant 轮次持久化，历史回放原样渲染。
+     */
+    public static boolean emitUiBlock(String blockType, Object payload) {
+        ContextInfo info = HOLDER.get();
+        if (info == null || info.stepEmitter() == null || blockType == null) {
+            return false;
+        }
+        info.stepEmitter().accept(AgentStreamEvent.uiBlock(blockType, payload,
+                info.toolName(), info.toolCallId(), info.rootConversationId(), info.rootSessionId()));
+        return true;
     }
 
     public static String currentAgentCode() {

@@ -289,22 +289,24 @@ public class RejectTaskTool {
                     uid,
                     conversationId,
                     () -> restActionClient.post("/task-center/task/reject", reqBody, token, tenant),
-                    r -> formatRejectResult(uid, task, outcomeNote, confirmToken, conversationId, r)
+                    r -> formatRejectResult(uid, task, outcomeNote, confirmToken, conversationId, token, tenant, r)
             );
         }
         RestActionClient.ActionResult r = restActionClient.post("/task-center/task/reject", reqBody, token, tenant);
-        return formatRejectResult(uid, task, outcomeNote, confirmToken, conversationId, r);
+        return formatRejectResult(uid, task, outcomeNote, confirmToken, conversationId, token, tenant, r);
     }
 
     private String formatRejectResult(Long uid, ReviewSupport.ReviewTaskRef task, String outcomeNote,
-                                      String confirmToken, String conversationId, RestActionClient.ActionResult r) {
+                                      String confirmToken, String conversationId,
+                                      String token, Long tenant, RestActionClient.ActionResult r) {
         planCache.remove(confirmToken);
         if (!r.success()) {
             audit(uid, conversationId, "reject", task, confirmToken, false, r.msg());
             return "❌ 审核驳回执行失败：" + r.msg();
         }
         audit(uid, conversationId, "reject", task, confirmToken, true, "executed");
-        return "✅ 审核驳回完成\n- 任务 " + task.title() + "：已办结（驳回）\n- 影响：" + outcomeNote + "\n";
+        return "✅ 审核驳回完成\n- 任务 " + task.title() + "：已办结（驳回）\n- 影响：" + outcomeNote + "\n"
+                + support.remainingTodoNote(token, tenant);
     }
 
     /** 同计划重签新令牌（现状守卫已通过、参数未变） */

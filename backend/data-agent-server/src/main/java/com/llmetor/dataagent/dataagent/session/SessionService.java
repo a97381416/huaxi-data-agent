@@ -55,6 +55,7 @@ public class SessionService {
     private final LiveStreamRegistry liveStreams;
     private final PauseStateStore pauseStateStore;
     private final FileManageService fileManageService;
+    private final UiBlockStore uiBlockStore;
     private final MessageJsonSerializer serializer = new MessageJsonSerializer();
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -65,12 +66,13 @@ public class SessionService {
      */
     public SessionService(DataSource dataSource, HuaxiAuthService authService,
                           LiveStreamRegistry liveStreams, PauseStateStore pauseStateStore,
-                          FileManageService fileManageService) {
+                          FileManageService fileManageService, UiBlockStore uiBlockStore) {
         this.jdbc = new JdbcTemplate(dataSource);
         this.authService = authService;
         this.liveStreams = liveStreams;
         this.pauseStateStore = pauseStateStore;
         this.fileManageService = fileManageService;
+        this.uiBlockStore = uiBlockStore;
     }
 
     // ==================== 会话行 ====================
@@ -182,7 +184,8 @@ public class SessionService {
         String timeline = buildTimeline(conv.conversationId(), originalMessages,
                 loadThinkDurations(conv.conversationId(), conv.sessionId()), subSessions);
         return new SessionMessageVO(conv.id(), conv.question(), answer, timeline,
-                conv.createdAt(), conv.elapsedMs(), loadAttachments(conv.sessionId()));
+                conv.createdAt(), conv.elapsedMs(), loadAttachments(conv.sessionId()),
+                uiBlockStore.listBySession(conv.conversationId(), conv.sessionId()));
     }
 
     private record SubSessionRow(String sessionId, String agentCode, String parentToolCallId,
@@ -524,6 +527,11 @@ public class SessionService {
         }
         jdbc.update("DELETE FROM agentx_session WHERE conversation_id = ? OR conversation_id LIKE ?",
                 conversationId, conversationId + "::%");
+        try {
+            jdbc.update("DELETE FROM agentx_ui_block WHERE conversation_id = ?", conversationId);
+        } catch (Exception e) {
+            log.debug("删除会话时清理 UI_BLOCK 跳过: convId={}, err={}", conversationId, e.getMessage());
+        }
         try {
             pauseStateStore.delete(conversationId);
             pauseStateStore.deleteByPrefix(conversationId + "::");

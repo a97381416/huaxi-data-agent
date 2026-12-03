@@ -360,6 +360,202 @@ public class FillPatchMerger {
         return full;
     }
 
+    /** 表单直写单行输入（前端 FillFormCard 提交结构，支持 extraFields 校验防越权字段注入） */
+    public record FormEntryInput(
+            String entryKey,
+            String id,
+            String nodeId,
+            String category,
+            Integer notApplicable,
+            String fileUrl,
+            String fileName,
+            String attachmentUrl,
+            String attachmentName,
+            String summary,
+            String description,
+            String provider,
+            String providerTime,
+            Map<String, Object> extraFields
+    ) {
+    }
+
+    /** 表单直写合并结果 */
+    public record FormMergeResult(
+            boolean ok,
+            int changedCount,
+            List<ObjectNode> fullRows,
+            List<String> rejections
+    ) {
+    }
+
+    /**
+     * 表单直写专用合并（复用白名单强转 + 锁定行闸 + 全量剥离规则）：
+     * 允许在表单中清空可选/关联字段（如从已取得切回空缺时清空 fileUrl），
+     * 但严格拦截非白名单字段与已通过锁定行（auditStatus=2）的篡改。
+     */
+    public FormMergeResult mergeFormEntries(String targetNodeId,
+                                            List<FormEntryInput> entries,
+                                            List<ObjectNode> baseRows,
+                                            Set<String> lockedIds) {
+        List<String> rejections = new ArrayList<>();
+        if (entries == null || entries.isEmpty()) {
+            rejections.add("表单提交明细不能为空。");
+            return new FormMergeResult(false, 0, List.of(), List.copyOf(rejections));
+        }
+
+        Map<String, ObjectNode> baseByKey = new LinkedHashMap<>();
+        for (ObjectNode row : baseRows) {
+            baseByKey.put(keyOf(row), row);
+            String id = idOf(row);
+            if (!id.isEmpty()) {
+                baseByKey.put(id, row);
+            }
+        }
+
+        Map<String, FormEntryInput> inputByKey = new LinkedHashMap<>();
+        Set<String> seenKeys = new HashSet<>();
+        for (FormEntryInput in : entries) {
+            if (in == null) {
+                continue;
+            }
+            if (in.extraFields() != null && !in.extraFields().isEmpty()) {
+                for (String extraKey : in.extraFields().keySet()) {
+                    if (canonicalField(extraKey) == null) {
+                        String hint = FIELD_DENY_HINTS.get(extraKey == null ? "" : extraKey.trim());
+                        rejections.add("字段「" + safe(extraKey) + "」不允许通过表单接口修改"
+                                + (hint == null ? "。" : "：" + hint));
+                    }
+                }
+            }
+            ObjectNode matched = matchFormRow(in, targetNodeId, baseRows, baseByKey);
+            if (matched == null) {
+                rejections.add("未找到匹配的填报类别「" + safe(in.category()) + "」。");
+                continue;
+            }
+            String rowKey = keyOf(matched);
+            if (!seenKeys.add(rowKey)) {
+                rejections.add("类别「" + rowCategory(matched) + "」在表单中出现重复提交项。");
+                continue;
+            }
+            inputByKey.put(rowKey, in);
+        }
+
+        if (!rejections.isEmpty()) {
+            return new FormMergeResult(false, 0, List.of(), List.copyOf(rejections));
+        }
+
+        int changedCount = 0;
+        List<ObjectNode> full = new ArrayList<>(baseRows.size());
+        for (ObjectNode row : baseRows) {
+            ObjectNode copy = row.deepCopy();
+            String rowKey = keyOf(copy);
+            String rowId = idOf(copy);
+            FormEntryInput in = inputByKey.get(rowKey);
+            if (in != null) {
+                boolean isLocked = lockedIds.contains(rowId) || lockedIds.contains(rowKey)
+                        || copy.path("auditStatus").asInt(0) == 2;
+                Map<String, Object> nextValues = coerceFormFields(in, rejections);
+                if (!rejections.isEmpty()) {
+                    return new FormMergeResult(false, 0, List.of(), List.copyOf(rejections));
+                }
+                boolean rowModified = hasAnyFieldChanged(copy, nextValues);
+                if (isLocked && rowModified) {
+                    rejections.add("类别「" + rowCategory(copy) + "」已通过审核（🔒锁定行），不能再修改。");
+                    return new FormMergeResult(false, 0, List.of(), List.copyOf(rejections));
+                }
+                if (rowModified) {
+                    changedCount++;
+                    nextValues.forEach((field, typed) -> applyPatch(copy, field, typed));
+                }
+            }
+            strip(copy);
+            full.add(copy);
+        }
+        return new FormMergeResult(true, changedCount, List.copyOf(full), List.of());
+    }
+
+    private static ObjectNode matchFormRow(FormEntryInput in, String targetNodeId,
+                                           List<ObjectNode> baseRows, Map<String, ObjectNode> baseByKey) {
+        if (!isBlank(in.id()) && baseByKey.containsKey(in.id().trim())) {
+            return baseByKey.get(in.id().trim());
+        }
+        if (!isBlank(in.entryKey()) && baseByKey.containsKey(in.entryKey().trim())) {
+            return baseByKey.get(in.entryKey().trim());
+        }
+        if (!isBlank(in.category())) {
+            String targetCat = norm(in.category());
+            for (ObjectNode row : baseRows) {
+                boolean nodeOk = isBlank(targetNodeId) || targetNodeId.equals(row.path("nodeId").asText(""));
+                if (nodeOk && norm(rowCategory(row)).equals(targetCat)) {
+                    return row;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Map<String, Object> coerceFormFields(FormEntryInput in, List<String> rejections) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (in.notApplicable() != null) {
+            try {
+                out.put("notApplicable", WHITELIST.get("notApplicable").coerce(String.valueOf(in.notApplicable())));
+            } catch (IllegalArgumentException e) {
+                rejections.add("类别「" + safe(in.category()) + "」状态不合法：" + e.getMessage());
+            }
+        }
+        coerceOptionalTextOrEmpty(out, "summary", in.summary(), in.category(), rejections);
+        coerceOptionalTextOrEmpty(out, "description", in.description(), in.category(), rejections);
+        coerceOptionalTextOrEmpty(out, "fileUrl", in.fileUrl(), in.category(), rejections);
+        coerceOptionalTextOrEmpty(out, "fileName", in.fileName(), in.category(), rejections);
+        coerceOptionalTextOrEmpty(out, "attachmentUrl", in.attachmentUrl(), in.category(), rejections);
+        coerceOptionalTextOrEmpty(out, "attachmentName", in.attachmentName(), in.category(), rejections);
+        coerceOptionalTextOrEmpty(out, "provider", in.provider(), in.category(), rejections);
+        if (in.providerTime() != null) {
+            String pt = in.providerTime().trim();
+            if (pt.isEmpty()) {
+                out.put("providerTime", "");
+            } else {
+                try {
+                    out.put("providerTime", WHITELIST.get("providerTime").coerce(pt));
+                } catch (IllegalArgumentException e) {
+                    rejections.add("类别「" + safe(in.category()) + "」" + e.getMessage());
+                }
+            }
+        }
+        return out;
+    }
+
+    private static void coerceOptionalTextOrEmpty(Map<String, Object> out, String field, String raw,
+                                                  String category, List<String> rejections) {
+        if (raw == null) {
+            return;
+        }
+        try {
+            out.put(field, WHITELIST.get(field).coerce(raw));
+        } catch (IllegalArgumentException e) {
+            rejections.add("类别「" + safe(category) + "」字段 " + field + "：" + e.getMessage());
+        }
+    }
+
+    private static boolean hasAnyFieldChanged(ObjectNode row, Map<String, Object> nextValues) {
+        for (Map.Entry<String, Object> entry : nextValues.entrySet()) {
+            String f = entry.getKey();
+            Object v = entry.getValue();
+            if ("notApplicable".equals(f)) {
+                int cur = row.path("notApplicable").asInt(-1);
+                if (!Integer.valueOf(cur).equals(v)) {
+                    return true;
+                }
+            } else {
+                String cur = row.path(f).asText("");
+                if (!cur.equals(String.valueOf(v))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     static void applyPatch(ObjectNode row, String field, Object typed) {
         if (typed instanceof Integer i) {
             row.put(field, i);

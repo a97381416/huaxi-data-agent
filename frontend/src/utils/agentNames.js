@@ -137,6 +137,14 @@ export function extractSubTaskPrompt(argumentsStr) {
   return raw
 }
 
+/** 计算扣除 HITL 等待暂停时长后的活跃耗时（毫秒） */
+export function activeElapsedMs(obj, nowTick = Date.now()) {
+  if (!obj?.startAt) return null
+  const endRef = obj.hitlPausedAt != null ? obj.hitlPausedAt : nowTick
+  const paused = obj.hitlPausedMs || 0
+  return Math.max(0, endRef - obj.startAt - paused)
+}
+
 /** 格式化子 Agent 耗时：不足 60s 显示 12.3s，超过 60s 显示 X 分 Y 秒 */
 export function formatSubDuration(ms) {
   if (ms == null || Number.isNaN(Number(ms)) || ms < 0) return ''

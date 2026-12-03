@@ -1,0 +1,1804 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 预审规则管理后台 · V1 基础配置原型</title>
+  <style>
+    :root {
+      --blue-600: #2563eb;
+      --blue-700: #1d4ed8;
+      --blue-50: #eff6ff;
+      --blue-100: #dbeafe;
+      --blue-200: #bfdbfe;
+      --indigo-600: #4f46e5;
+      --indigo-50: #eef2ff;
+      --indigo-200: #c7d2fe;
+      --gray-50: #f9fafb;
+      --gray-100: #f3f4f6;
+      --gray-200: #e5e7eb;
+      --gray-300: #d1d5db;
+      --gray-400: #9ca3af;
+      --gray-500: #6b7280;
+      --gray-600: #4b5563;
+      --gray-700: #374151;
+      --gray-900: #111827;
+      --green-600: #16a34a;
+      --green-700: #15803d;
+      --green-50: #f0fdf4;
+      --green-200: #bbf7d0;
+      --amber-600: #d97706;
+      --amber-700: #b45309;
+      --amber-50: #fffbeb;
+      --amber-200: #fde68a;
+      --red-600: #dc2626;
+      --red-700: #b91c1c;
+      --red-50: #fef2f2;
+      --red-200: #fecaca;
+      --purple-600: #7c3aed;
+      --purple-50: #f5f3ff;
+      --purple-200: #ddd6fe;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--gray-50);
+      color: var(--gray-700);
+      font-size: 14px;
+      line-height: 1.55;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    button { font-family: inherit; cursor: pointer; border: none; background: transparent; padding: 0; color: inherit; }
+    input, select, textarea { font-family: inherit; font-size: 13px; color: var(--gray-900); }
+    .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+    .hidden { display: none !important; }
+
+    /* 顶栏 */
+    .topbar {
+      height: 58px;
+      background: #fff;
+      border-bottom: 1px solid var(--gray-200);
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      z-index: 30;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      color: var(--gray-900);
+      font-size: 15px;
+    }
+    .brand-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, var(--blue-600), var(--indigo-600));
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      font-weight: 700;
+      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+    }
+    .badge-ver {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--indigo-600);
+      background: var(--indigo-50);
+      border: 1px solid var(--indigo-200);
+      padding: 2px 9px;
+      border-radius: 999px;
+    }
+    .nav-tabs {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .nav-tab {
+      font-size: 13px;
+      padding: 7px 14px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      color: var(--gray-600);
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s;
+    }
+    .nav-tab:hover { background: var(--gray-100); color: var(--gray-900); }
+    .nav-tab.active {
+      background: var(--blue-50);
+      border-color: var(--blue-200);
+      color: var(--blue-600);
+      font-weight: 600;
+    }
+    .nav-count {
+      font-size: 11px;
+      background: var(--gray-200);
+      color: var(--gray-700);
+      padding: 0 6px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .nav-tab.active .nav-count {
+      background: var(--blue-600);
+      color: #fff;
+    }
+
+    /* 主内容区 */
+    .main-wrap {
+      max-width: 1240px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 22px 24px 48px;
+      flex: 1;
+    }
+
+    /* 统计卡片 */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    @media (max-width: 900px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+    .kpi-card {
+      background: #fff;
+      border: 1px solid var(--gray-200);
+      border-radius: 12px;
+      padding: 15px 18px;
+      box-shadow: 0 1px 2px rgba(17, 24, 39, 0.03);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .kpi-label { font-size: 12px; color: var(--gray-500); font-weight: 500; display: flex; justify-content: space-between; align-items: center; }
+    .kpi-val { font-size: 24px; font-weight: 700; color: var(--gray-900); line-height: 1.2; }
+    .kpi-sub { font-size: 12px; color: var(--gray-500); }
+
+    /* 通用面板卡片 */
+    .panel {
+      background: #fff;
+      border: 1px solid var(--gray-200);
+      border-radius: 12px;
+      box-shadow: 0 1px 3px rgba(17, 24, 39, 0.04);
+      overflow: hidden;
+    }
+    .panel-head {
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--gray-100);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .panel-title { font-size: 15px; font-weight: 600; color: var(--gray-900); display: flex; align-items: center; gap: 8px; }
+    .panel-desc { font-size: 12.5px; color: var(--gray-500); margin-top: 2px; }
+    .panel-body { padding: 18px 20px; }
+
+    /* 按钮 */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+    .btn-primary { background: var(--blue-600); color: #fff; box-shadow: 0 1px 2px rgba(37, 99, 235, 0.2); }
+    .btn-primary:hover { background: var(--blue-700); }
+    .btn-secondary { background: #fff; color: var(--gray-700); border: 1px solid var(--gray-300); }
+    .btn-secondary:hover { background: var(--gray-50); border-color: var(--gray-400); }
+    .btn-soft-blue { background: var(--blue-50); color: var(--blue-600); border: 1px solid var(--blue-200); }
+    .btn-soft-blue:hover { background: var(--blue-100); }
+    .btn-danger-ghost { color: var(--red-600); padding: 4px 8px; border-radius: 6px; font-size: 12px; }
+    .btn-danger-ghost:hover { background: var(--red-50); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 6px; }
+
+    /* 筛选栏 */
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .toolbar-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .search-input {
+      width: 240px;
+      padding: 7px 12px;
+      border: 1px solid var(--gray-300);
+      border-radius: 8px;
+      outline: none;
+      background: #fff;
+    }
+    .search-input:focus { border-color: var(--blue-600); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1); }
+    .select-input {
+      padding: 7px 10px;
+      border: 1px solid var(--gray-300);
+      border-radius: 8px;
+      background: #fff;
+      outline: none;
+    }
+
+    /* 表格 */
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th {
+      text-align: left;
+      padding: 11px 16px;
+      background: var(--gray-50);
+      color: var(--gray-500);
+      font-weight: 600;
+      font-size: 12px;
+      border-bottom: 1px solid var(--gray-200);
+      white-space: nowrap;
+    }
+    td {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--gray-100);
+      vertical-align: middle;
+    }
+    tr:hover td { background: #fafcff; }
+    tr:last-child td { border-bottom: none; }
+
+    /* 标签 */
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .tag-red { background: var(--red-50); color: var(--red-700); border: 1px solid var(--red-200); }
+    .tag-amber { background: var(--amber-50); color: var(--amber-700); border: 1px solid var(--amber-200); }
+    .tag-green { background: var(--green-50); color: var(--green-700); border: 1px solid var(--green-200); }
+    .tag-blue { background: var(--blue-50); color: var(--blue-700); border: 1px solid var(--blue-200); }
+    .tag-gray { background: var(--gray-100); color: var(--gray-600); border: 1px solid var(--gray-200); }
+    .tag-purple { background: var(--purple-50); color: var(--purple-600); border: 1px solid var(--purple-200); }
+
+    /* 提示条 */
+    .banner {
+      padding: 12px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .banner-blue { background: var(--blue-50); border: 1px solid var(--blue-200); color: #1e40af; }
+    .banner-amber { background: var(--amber-50); border: 1px solid var(--amber-200); color: #92400e; }
+    .banner-red { background: var(--red-50); border: 1px solid var(--red-200); color: #991b1b; }
+
+    /* Switch 开关 */
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 36px;
+      height: 20px;
+      vertical-align: middle;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background-color: var(--gray-300);
+      transition: .2s;
+      border-radius: 20px;
+    }
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 14px;
+      width: 14px;
+      left: 3px;
+      bottom: 3px;
+      background-color: white;
+      transition: .2s;
+      border-radius: 50%;
+    }
+    input:checked + .slider { background-color: var(--blue-600); }
+    input:checked + .slider:before { transform: translateX(16px); }
+    input:disabled + .slider { opacity: 0.55; cursor: not-allowed; }
+
+    /* 右侧配置抽屉 */
+    .drawer-mask {
+      position: fixed;
+      inset: 0;
+      background: rgba(17, 24, 39, 0.42);
+      z-index: 50;
+      display: flex;
+      justify-content: flex-end;
+      backdrop-filter: blur(1px);
+    }
+    .drawer {
+      width: 740px;
+      max-width: 96vw;
+      height: 100vh;
+      background: #fff;
+      display: flex;
+      flex-direction: column;
+      box-shadow: -8px 0 30px rgba(0, 0, 0, 0.14);
+      animation: slideIn 0.2s ease-out;
+    }
+    @keyframes slideIn { from { transform: translateX(40px); opacity: 0.6; } to { transform: translateX(0); opacity: 1; } }
+    .drawer-head {
+      padding: 16px 22px;
+      border-bottom: 1px solid var(--gray-200);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #fff;
+    }
+    .drawer-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 22px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .drawer-foot {
+      padding: 14px 22px;
+      border-top: 1px solid var(--gray-200);
+      background: var(--gray-50);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    /* 表单区块 */
+    .form-section {
+      border: 1px solid var(--gray-200);
+      border-radius: 10px;
+      padding: 16px;
+      background: #fff;
+    }
+    .form-section-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--gray-900);
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .form-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .form-row-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    @media (max-width: 680px) { .form-row-3 { grid-template-columns: 1fr; } }
+    .form-hint { font-size: 11px; color: var(--gray-400); line-height: 1.35; }
+    .form-group { display: flex; flex-direction: column; gap: 5px; }
+    .form-label { font-size: 12px; font-weight: 600; color: var(--gray-700); }
+    .form-control {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--gray-300);
+      border-radius: 7px;
+      outline: none;
+      background: #fff;
+    }
+    .form-control:focus { border-color: var(--blue-600); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1); }
+    .form-control[readonly] { background: var(--gray-100); color: var(--gray-500); }
+
+    /* 必核要点行 */
+    .cp-list { display: flex; flex-direction: column; gap: 8px; }
+    .cp-item {
+      display: grid;
+      grid-template-columns: 28px 1fr 122px 92px 42px;
+      gap: 8px;
+      align-items: center;
+      padding: 8px 10px;
+      background: var(--gray-50);
+      border: 1px solid var(--gray-200);
+      border-radius: 8px;
+    }
+    .cp-idx {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: var(--blue-100);
+      color: var(--blue-700);
+      font-size: 12px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* 空缺三选一卡片 */
+    .radio-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .radio-card {
+      border: 1.5px solid var(--gray-200);
+      border-radius: 9px;
+      padding: 11px 12px;
+      cursor: pointer;
+      transition: all 0.15s;
+      background: #fff;
+    }
+    .radio-card:hover { border-color: var(--blue-300); }
+    .radio-card.selected { border-color: var(--blue-600); background: var(--blue-50); }
+    .radio-card-title { font-size: 13px; font-weight: 700; color: var(--gray-900); margin-bottom: 4px; display: flex; align-items: center; gap: 6px; }
+    .radio-card-desc { font-size: 11.5px; color: var(--gray-500); line-height: 1.4; }
+
+    /* 版本管理卡片 */
+    .ver-list { display: flex; flex-direction: column; gap: 12px; }
+    .ver-card {
+      border: 1.5px solid var(--gray-200);
+      border-radius: 10px;
+      padding: 14px 16px;
+      background: #fff;
+      transition: border-color 0.15s;
+    }
+    .ver-card.active-ver {
+      border-color: var(--green-200);
+      background: #fafffb;
+      box-shadow: 0 2px 8px rgba(22, 163, 74, 0.06);
+    }
+    .ver-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .ver-meta { font-size: 12px; color: var(--gray-500); display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+    .ver-snapshot {
+      margin-top: 10px;
+      padding: 10px 12px;
+      background: var(--gray-50);
+      border: 1px solid var(--gray-200);
+      border-radius: 8px;
+      font-size: 12px;
+      color: var(--gray-700);
+    }
+
+    /* 模态弹窗（发布说明 / 删除与回退确认） */
+    .modal-mask {
+      position: fixed;
+      inset: 0;
+      background: rgba(17, 24, 39, 0.48);
+      z-index: 80;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      backdrop-filter: blur(1px);
+    }
+    .modal-box {
+      width: 460px;
+      max-width: 100%;
+      background: #fff;
+      border-radius: 14px;
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.22);
+      overflow: hidden;
+      animation: fadeUp 0.16s ease-out;
+    }
+    .modal-head {
+      padding: 15px 20px;
+      border-bottom: 1px solid var(--gray-100);
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--gray-900);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .modal-body { padding: 16px 20px; font-size: 13.5px; color: var(--gray-600); line-height: 1.6; }
+    .modal-foot {
+      padding: 12px 20px;
+      background: var(--gray-50);
+      border-top: 1px solid var(--gray-100);
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+    .btn-danger { background: var(--red-600); color: #fff; }
+    .btn-danger:hover { background: var(--red-700); }
+    .btn-soft-amber { background: var(--amber-50); color: var(--amber-700); border: 1px solid var(--amber-200); }
+    .btn-soft-amber:hover { background: #fef3c7; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      top: 72px;
+      right: 24px;
+      background: var(--gray-900);
+      color: #fff;
+      padding: 11px 18px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      animation: fadeUp 0.2s ease-out;
+    }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
+  </style>
+</head>
+<body>
+
+  <!-- 顶栏 -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">规</div>
+      <span>华西 AI 预审 · 规则管理后台</span>
+      <span class="badge-ver">V1 基础配置版（纯规则独立模块）</span>
+    </div>
+    <nav class="nav-tabs" id="navTabs">
+      <button class="nav-tab active" data-tab="special">
+        📋 特殊规则库 <span class="nav-count" id="cntSpecial">5</span>
+      </button>
+      <button class="nav-tab" data-tab="generic">
+        🛡️ 通用底线规则 <span class="nav-count">5</span>
+      </button>
+      <button class="nav-tab" data-tab="vacant">
+        📭 空缺默认策略
+      </button>
+    </nav>
+  </header>
+
+  <main class="main-wrap">
+
+    <!-- ==================== TAB 1: 特殊规则库 ==================== -->
+    <section id="tab-special">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">已配特殊规则类别 <span>📋</span></div>
+          <div class="kpi-val" id="kpiTotal">5</div>
+          <div class="kpi-sub">V1 全局统一生效 · 0 代码维护</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">开启 VLM 视觉验章 <span>🔴</span></div>
+          <div class="kpi-val" id="kpiSeal">5</div>
+          <div class="kpi-sub">按需抽关键页，模糊件强制黄灯</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">通用底线兜底规则 <span>🛡️</span></div>
+          <div class="kpi-val">5 条</div>
+          <div class="kpi-sub">冷门未配置类别自动兜底生效</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">全局空缺默认兜底 <span>📭</span></div>
+          <div class="kpi-val" id="kpiVacantDefault" style="font-size:18px; padding-top:4px;">V2 有条件放行</div>
+          <div class="kpi-sub">未配专属空缺策略时按此执行</div>
+        </div>
+      </div>
+
+      <div class="banner banner-blue">
+        <span>ℹ️</span>
+        <div>
+          <b>V1 规则与编码比对原则：</b>规则通过<b>文件类别编码（<span class="mono">code</span>）</b>与华西主平台 <span class="mono">doc_file_category.code</span> 精确比对（类别改名不漂移）。编辑后点击<b>「保存草稿」</b>不影响线上生效版本；确认无误后通过<b>「发布版本」</b>正式生效（<span class="mono">vN → vN+1</span>），并支持随时回退历史版本。
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div class="toolbar" style="width:100%;">
+            <div class="toolbar-left">
+              <input type="text" id="searchInput" class="search-input" style="width:280px;" placeholder="搜索类别编码或名称（如：DOC_LAND / 用地批准书）..." />
+              <select id="statusFilter" class="select-input">
+                <option value="ALL">全部状态</option>
+                <option value="ENABLED">已启用</option>
+                <option value="DISABLED">已停用</option>
+                <option value="HAS_DRAFT">有待发布草稿</option>
+              </select>
+              <select id="vacantFilter" class="select-input">
+                <option value="ALL">全部空缺策略</option>
+                <option value="FORBID">严禁空缺</option>
+                <option value="CONDITIONAL">有条件放行</option>
+                <option value="ALLOW">允许暂缺</option>
+              </select>
+            </div>
+            <button class="btn btn-primary" onclick="openDrawer(null)">+ 新增文件类别规则</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>文件类别名称</th>
+                <th>类别编码 (code)</th>
+                <th>专属必核要点</th>
+                <th>视觉验章 (VLM)</th>
+                <th>空缺容忍策略</th>
+                <th>生效版本与草稿状态</th>
+                <th>启用状态</th>
+                <th style="text-align:right;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="ruleTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: 通用底线规则 ==================== -->
+    <section id="tab-generic" class="hidden">
+      <div class="banner banner-blue">
+        <span>🛡️</span>
+        <div>
+          <b>什么是通用底线规则？</b>所有「已上传附件」的文件默认执行这 5 条底线。未配置特殊规则的冷门文件，靠这 5 条实现 <b>0 配置冷启动</b>；若某文件配置了特殊规则，同名核查项以<b>特殊规则优先覆盖</b>。
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">全局通用 5 项底线规则（G1 ~ G5）</div>
+            <div class="panel-desc">系统内置核心底盘 · G1 二次重提闭环为合规最高优先级，不可关闭</div>
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="showToast('✅ 通用底线规则微调已保存并立即生效')">保存配置</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:70px;">编号</th>
+                <th style="width:160px;">规则名称</th>
+                <th>大白话核查标准</th>
+                <th style="width:140px;">执行通道</th>
+                <th style="width:120px;">未通过灯色</th>
+                <th style="width:90px;">状态</th>
+              </tr>
+            </thead>
+            <tbody id="genericTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: 空缺默认策略 ==================== -->
+    <section id="tab-vacant" class="hidden">
+      <div class="banner banner-amber">
+        <span>📭</span>
+        <div>
+          <b>空缺短路规则说明：</b>当申报条目状态为「空缺（未上传正式文件）」时，预审引擎直接进入本分支，<b>跳过正文文本比对与主件红章识别</b>。若该文件类别在「特殊规则库」中配置了专属空缺策略，优先按专属执行；否则按下方<b>全局默认兜底策略</b>执行。
+        </div>
+      </div>
+
+      <div class="panel" style="margin-bottom:18px;">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">冷门未配置类别 · 全局默认空缺兜底策略</div>
+            <div class="panel-desc">决定没有单独配过特殊规则的文件，在标为「空缺」时默认松紧口径</div>
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="saveDefaultVacant()">保存默认兜底策略</button>
+        </div>
+        <div class="panel-body">
+          <div class="radio-cards" id="defaultVacantCards">
+            <div class="radio-card" data-mode="FORBID" onclick="selectDefaultVacant('FORBID')">
+              <div class="radio-card-title">🔴 V1 · 严禁空缺 (保守)</div>
+              <div class="radio-card-desc">只要未配置过特殊允许，空缺一律亮 🔴 红灯建议退回，必须补齐原件。</div>
+            </div>
+            <div class="radio-card selected" data-mode="CONDITIONAL" onclick="selectDefaultVacant('CONDITIONAL')">
+              <div class="radio-card-title">🟡 V2 · 有条件放行 (推荐默认)</div>
+              <div class="radio-card-desc">附有受理回执等官方佐证 + 预计补齐时间 → 亮 🟡 黄灯交人工酌情放行；纯口头空缺无佐证 → 🔴 红灯退回。</div>
+            </div>
+            <div class="radio-card" data-mode="ALLOW" onclick="selectDefaultVacant('ALLOW')">
+              <div class="radio-card-title">🟡 V3 · 允许暂缺 (宽松)</div>
+              <div class="radio-card-desc">只要填写了非空缺说明即可亮 🟡 黄灯提醒通过（不建议作为全局默认）。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">3 档标准空缺策略对照表</div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>策略档位</th>
+                <th>编码</th>
+                <th>判定条件</th>
+                <th>输出结果（灯色 / 建议）</th>
+                <th>默认预填意见模板</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><b>V1 · 严禁空缺</b></td>
+                <td class="mono">FORBID</td>
+                <td>无论是否上传佐证或写说明，直接拦截</td>
+                <td><span class="tag tag-red">🔴 红灯 · 建议退回</span></td>
+                <td style="color:var(--gray-600);">该类文件为必备前置要件，不支持空缺申报，请补齐正式文件后重提。</td>
+              </tr>
+              <tr>
+                <td><b>V2 · 有条件放行</b></td>
+                <td class="mono">CONDITIONAL</td>
+                <td>检出受理回执/官方佐证且写明预计时间 → 命中；否则未命中</td>
+                <td>命中 <span class="tag tag-amber">🟡 黄灯 · 附条件通过</span><br><div style="height:4px;"></div>无佐证 <span class="tag tag-red">🔴 红灯 · 退回</span></td>
+                <td style="color:var(--gray-600);">已核验受理回执，同意先行通过，批文下发后5日内补录原件。</td>
+              </tr>
+              <tr>
+                <td><b>V3 · 允许暂缺</b></td>
+                <td class="mono">ALLOW</td>
+                <td>申报人填写了非空的空缺原因说明</td>
+                <td><span class="tag tag-amber">🟡 黄灯 · 提醒通过</span></td>
+                <td style="color:var(--gray-600);">该项为可后补材料，已登记空缺说明，同意先行通过。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ==================== 右侧配置抽屉（新增/编辑特殊规则） ==================== -->
+  <div id="ruleDrawerMask" class="drawer-mask hidden" onclick="if(event.target===this) closeDrawer()">
+    <div class="drawer">
+      <div class="drawer-head">
+        <div>
+          <div style="font-size:16px; font-weight:700; color:var(--gray-900);" id="drawerTitle">编辑特殊规则</div>
+          <div style="font-size:12px; color:var(--gray-500); margin-top:2px;">保存草稿不会直接影响线上版本；确认无误后请点击「发布版本」</div>
+        </div>
+        <button class="btn btn-secondary btn-sm" onclick="closeDrawer()">✕ 关闭</button>
+      </div>
+
+      <div class="drawer-body">
+        <!-- 未发布草稿提示条 -->
+        <div id="draftEditBanner" class="banner banner-amber hidden" style="margin-bottom:0; justify-content:space-between; align-items:center;">
+          <span id="draftEditBannerText">📝 当前正在编辑未发布草稿</span>
+          <button class="btn btn-secondary btn-sm" onclick="discardDraftInDrawer()">↩️ 放弃草稿，还原为线上版本</button>
+        </div>
+
+        <!-- 基本信息 -->
+        <div class="form-section">
+          <div class="form-section-title">基本信息（通过类别编码与华西主平台精确比对）</div>
+          <div class="form-row-3">
+            <div class="form-group">
+              <label class="form-label">文件类别编码 (code) *</label>
+              <input type="text" id="fCategoryCode" class="form-control mono" placeholder="如：DOC_LAND_APPROVAL" />
+              <span class="form-hint" id="fCategoryCodeHint">对齐华西 doc_file_category.code，创建后锁定不可改</span>
+            </div>
+            <div class="form-group">
+              <label class="form-label">文件类别名称 *</label>
+              <input type="text" id="fCategoryName" class="form-control" placeholder="例如：用地批准书" />
+              <span class="form-hint">展示名称，修改不影响编码比对</span>
+            </div>
+            <div class="form-group">
+              <label class="form-label">适用范围（V1 全局统一）</label>
+              <input type="text" class="form-control" value="全局统一 (GLOBAL · *)" readonly />
+              <span class="form-hint">P2 可按项目板块扩展</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- ① 必核内容要点 -->
+        <div class="form-section">
+          <div class="form-section-title">
+            <span>① 必核内容要点（与通用底线冲突时，以本处为准）</span>
+            <button class="btn btn-soft-blue btn-sm" onclick="addCheckPointRow()">+ 新增一条要点</button>
+          </div>
+          <div class="cp-list" id="fCheckPoints"></div>
+        </div>
+
+        <!-- ② 多模态验章 -->
+        <div class="form-section">
+          <div class="form-section-title">
+            <span>② 多模态视觉验章配置（VLM · 按需开启控成本）</span>
+            <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:500;">
+              <span>开启验章</span>
+              <label class="switch">
+                <input type="checkbox" id="fSealEnabled" onchange="toggleSealFields()" />
+                <span class="slider"></span>
+              </label>
+            </label>
+          </div>
+          <div id="sealFieldsWrap">
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label">关键页抽页策略</label>
+                <select id="fSealPages" class="form-control">
+                  <option value="FIRST_AND_LAST_2">首页 + 末 2 页（推荐）</option>
+                  <option value="LAST_2">仅末 2 页（合同落款常用）</option>
+                  <option value="FIRST_AND_LAST_1">首页 + 末页</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">未检出红章判定级别</label>
+                <select id="fSealMissingLevel" class="form-control">
+                  <option value="RED">🔴 红灯（建议退回）</option>
+                  <option value="YELLOW">🟡 黄灯（提醒人工复核）</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-group" style="margin-bottom:10px;">
+              <label class="form-label">验章目标描述（写给 VLM 看）</label>
+              <input type="text" id="fSealTarget" class="form-control" placeholder="例如：自然资源部门红色圆形公章" />
+            </div>
+            <div style="padding:9px 12px; background:var(--amber-50); border:1px solid var(--amber-200); border-radius:7px; font-size:12px; color:#92400e;">
+              🔒 <b>系统合规红线（不可修改）：</b>当扫描件模糊或为黑白复印件（<span class="mono">confidence = LOW/MEDIUM</span>）时，系统强制亮 <b>🟡 黄灯</b> 交人工复核，禁止自动标绿放行。
+            </div>
+          </div>
+        </div>
+
+        <!-- ③ 空缺容忍策略 -->
+        <div class="form-section">
+          <div class="form-section-title">③ “空缺”场景专属容忍策略</div>
+          <div class="radio-cards" id="fVacantCards">
+            <div class="radio-card" data-mode="FORBID" onclick="selectFormVacant('FORBID')">
+              <div class="radio-card-title">🔴 严禁空缺</div>
+              <div class="radio-card-desc">只要空缺一律红灯退回</div>
+            </div>
+            <div class="radio-card" data-mode="CONDITIONAL" onclick="selectFormVacant('CONDITIONAL')">
+              <div class="radio-card-title">🟡 有条件放行</div>
+              <div class="radio-card-desc">附官方佐证→黄灯；无佐证→红灯</div>
+            </div>
+            <div class="radio-card" data-mode="ALLOW" onclick="selectFormVacant('ALLOW')">
+              <div class="radio-card-title">🟡 允许暂缺</div>
+              <div class="radio-card-desc">填写说明即可黄灯通过</div>
+            </div>
+          </div>
+
+          <div id="fVacantExtra" style="margin-top:12px; display:flex; flex-direction:column; gap:10px;">
+            <div class="form-group">
+              <label class="form-label">要求附带的佐证材料（有条件放行时必填）</label>
+              <input type="text" id="fVacantEvidence" class="form-control" placeholder="例如：自然资源局受理回执（需写明预计下发时间）" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">命中放行时的预填参考意见模板</label>
+              <textarea id="fVacantTemplate" class="form-control" rows="2" placeholder="例如：已核验受理回执，同意先行通过，下发后5日内补录原件。"></textarea>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="drawer-foot">
+        <span style="font-size:12px; color:var(--gray-500);" id="drawerVersionHint">可先保存为草稿，随时再发布为正式版本</span>
+        <div style="display:flex; gap:10px;">
+          <button class="btn btn-secondary" onclick="closeDrawer()">取消</button>
+          <button class="btn btn-soft-blue" onclick="saveRuleDraft()">💾 保存草稿（不发布）</button>
+          <button class="btn btn-primary" onclick="openPublishModalFromDrawer()" id="btnPublish">🚀 保存并发布新版本</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 右侧版本管理抽屉 ==================== -->
+  <div id="versionDrawerMask" class="drawer-mask hidden" onclick="if(event.target===this) closeVersionDrawer()">
+    <div class="drawer" style="width:680px;">
+      <div class="drawer-head">
+        <div>
+          <div style="font-size:16px; font-weight:700; color:var(--gray-900);" id="verDrawerTitle">版本管理</div>
+          <div style="font-size:12px; color:var(--gray-500); margin-top:2px;" id="verDrawerSub">查看历史发布快照 · 支持回退到指定版本或删除历史版本</div>
+        </div>
+        <button class="btn btn-secondary btn-sm" onclick="closeVersionDrawer()">✕ 关闭</button>
+      </div>
+      <div class="drawer-body">
+        <div id="verDrawerTopBanner"></div>
+        <div class="ver-list" id="verListWrap"></div>
+      </div>
+      <div class="drawer-foot">
+        <span style="font-size:12px; color:var(--gray-500);">🔒 当前生效中的版本不可直接删除，请先回退至其他版本后再删</span>
+        <button class="btn btn-secondary" onclick="closeVersionDrawer()">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 通用模态弹窗（发布填备注 / 删除 / 回退确认） ==================== -->
+  <div id="modalMask" class="modal-mask hidden" onclick="if(event.target===this) closeModal()">
+    <div class="modal-box">
+      <div class="modal-head">
+        <span id="modalTitle">确认操作</span>
+        <button class="btn btn-secondary btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-foot" id="modalFoot"></div>
+    </div>
+  </div>
+
+  <!-- Toast 提示 -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    // ==================== 初始数据（V1 首批 5 个华西常见文件类别） ====================
+    let defaultVacantMode = 'CONDITIONAL';
+
+    const genericRules = [
+      { code: 'G1', name: '二次重提闭环', desc: '若存在上次退回意见，优先核查附件 MD5 是否更新且是否已彻底整改上次退回点（最高优先级，永远置顶）', channel: '代码MD5 + LLM/VLM', level: 'RED', locked: true, enabled: true },
+      { code: 'G2', name: '文实相符', desc: '附件标题与正文主题须与所报「文件类别」一致，严防传错文件或以会议纪要/草稿充数', channel: 'Tika/OCR + LLM', level: 'RED', locked: false, enabled: true },
+      { code: 'G3', name: '关键摘要一致', desc: '附件载明的项目名称、批复文号、总投资金额、落款日期须与台账填报摘要一致', channel: 'Tika/OCR + LLM', level: 'RED', locked: false, enabled: true },
+      { code: 'G4', name: '完整性与清晰度', desc: '文件可读非空白、无明显缺页断档或“征求意见稿/待补”字样，文字清晰可辨', channel: 'Tika/OCR + LLM', level: 'YELLOW', locked: false, enabled: true },
+      { code: 'G5', name: '时效性检查', desc: '若批文明确载明有效期，已过期直接亮红灯退回；距到期不足 30 天亮黄灯提前预警', channel: 'LLM 日期核对', level: 'YELLOW', locked: false, enabled: true }
+    ];
+
+    function cloneData(obj) {
+      return JSON.parse(JSON.stringify(obj));
+    }
+
+    function nowTimeStr() {
+      const d = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    let specialRules = [
+      {
+        id: 1,
+        categoryCode: 'DOC_FEASIBILITY_APPROVAL',
+        categoryName: '可行性研究报告批复',
+        status: 'ENABLED',
+        activeVersion: 2,
+        hasDraft: false,
+        draft: null,
+        versions: [
+          {
+            version: 1,
+            publishedAt: '2026-11-12 14:20',
+            publishedBy: '张工',
+            note: '初始化可研批复基础规则',
+            data: {
+              checkPoints: [
+                { text: '发文单位必须为省/市级发改委', level: 'RED', needPage: true },
+                { text: '必须包含批复文号、总投资金额、建设规模与工期，并与摘要一致', level: 'RED', needPage: true }
+              ],
+              seal: { enabled: true, pagesHint: 'FIRST_AND_LAST_2', sealTarget: '发改委红色圆形公章', missingLevel: 'RED' },
+              vacant: { mode: 'FORBID', evidenceHint: '', template: '可研批复为必备前置要件，不支持空缺申报，请补齐正式批文后重提。' }
+            }
+          },
+          {
+            version: 2,
+            publishedAt: '2026-11-24 09:30',
+            publishedBy: '李敏',
+            note: '新增“节能审查或资金来源说明”黄灯提醒要点',
+            data: {
+              checkPoints: [
+                { text: '发文单位必须为省/市级发改委', level: 'RED', needPage: true },
+                { text: '必须包含批复文号、总投资金额、建设规模与工期，并与摘要一致', level: 'RED', needPage: true },
+                { text: '核对是否提及节能审查或资金来源说明', level: 'YELLOW', needPage: false }
+              ],
+              seal: { enabled: true, pagesHint: 'FIRST_AND_LAST_2', sealTarget: '发改委红色圆形公章', missingLevel: 'RED' },
+              vacant: { mode: 'FORBID', evidenceHint: '', template: '可研批复为必备前置要件，不支持空缺申报，请补齐正式批文后重提。' }
+            }
+          }
+        ]
+      },
+      {
+        id: 2,
+        categoryCode: 'DOC_BID_AGENCY_AGREEMENT',
+        categoryName: '招标代理委托协议',
+        status: 'ENABLED',
+        activeVersion: 2,
+        hasDraft: false,
+        draft: null,
+        versions: [
+          {
+            version: 1,
+            publishedAt: '2026-11-10 11:05',
+            publishedBy: '张工',
+            note: '初始化招标代理协议规则',
+            data: {
+              checkPoints: [
+                { text: '甲乙双方单位全称须与当前项目主体归属一致', level: 'RED', needPage: true },
+                { text: '尾页须见甲乙双方签字盖章及明确签署日期', level: 'RED', needPage: true }
+              ],
+              seal: { enabled: true, pagesHint: 'LAST_2', sealTarget: '甲乙双方单位红色公章', missingLevel: 'RED' },
+              vacant: { mode: 'FORBID', evidenceHint: '', template: '招标代理委托协议不支持空缺申报，请补齐双方盖章版扫描件。' }
+            }
+          },
+          {
+            version: 2,
+            publishedAt: '2026-11-20 16:45',
+            publishedBy: '张工',
+            note: '补充代理范围及服务费率必核项',
+            data: {
+              checkPoints: [
+                { text: '甲乙双方单位全称须与当前项目主体归属一致', level: 'RED', needPage: true },
+                { text: '明确约定招标代理范围、服务费率或计费标准', level: 'RED', needPage: true },
+                { text: '尾页须见甲乙双方签字盖章及明确签署日期', level: 'RED', needPage: true }
+              ],
+              seal: { enabled: true, pagesHint: 'LAST_2', sealTarget: '甲乙双方单位红色公章', missingLevel: 'RED' },
+              vacant: { mode: 'FORBID', evidenceHint: '', template: '招标代理委托协议不支持空缺申报，请补齐双方盖章版扫描件。' }
+            }
+          }
+        ]
+      },
+      {
+        id: 3,
+        categoryCode: 'DOC_LAND_APPROVAL',
+        categoryName: '用地批准书',
+        status: 'ENABLED',
+        activeVersion: 3,
+        hasDraft: true,
+        draft: {
+          checkPoints: [
+            { text: '发文单位必须为省/市级自然资源主管部门', level: 'RED', needPage: true },
+            { text: '核对批准文号、批准用地面积与台账填报摘要一致', level: 'RED', needPage: true },
+            { text: '检查批文有效期，距到期不足 30 天提醒预警', level: 'YELLOW', needPage: false },
+            { text: '核对批文附图中是否包含建设用地红线范围图', level: 'YELLOW', needPage: true }
+          ],
+          seal: { enabled: true, pagesHint: 'FIRST_AND_LAST_2', sealTarget: '自然资源部门红色公章', missingLevel: 'RED' },
+          vacant: { mode: 'CONDITIONAL', evidenceHint: '自然资源局《受理回执》（含预计下发时间）', template: '已核验自然资源局受理回执，同意先行通过，请在批文下发后5日内补录原件。' }
+        },
+        versions: [
+          {
+            version: 1,
+            publishedAt: '2026-11-05 10:15',
+            publishedBy: '张工',
+            note: '初版配置（严禁空缺）',
+            data: {
+              checkPoints: [
+                { text: '发文单位必须为省/市级自然资源主管部门', level: 'RED', needPage: true },
+                { text: '核对批准文号、批准用地面积与台账填报摘要一致', level: 'RED', needPage: true }
+              ],
+              seal: { enabled: true, pagesHint: 'FIRST_AND_LAST_2', sealTarget: '自然资源部门红色公章', missingLevel: 'RED' },
+              vacant: { mode: 'FORBID', evidenceHint: '', template: '' }
+            }
+          },
+          {
+            version: 2,
+            publishedAt: '2026-11-16 15:10',
+            publishedBy: '李敏',
+            note: '空缺策略调整为“有条件放行（附受理回执）”',
+            data: {
+              checkPoints: [
+                { text: '发文单位必须为省/市级自然资源主管部门', level: 'RED', needPage: true },
+                { text: '核对批准文号、批准用地面积与台账填报摘要一致', level: 'RED', needPage: true }
+              ],
+              seal: { enabled: true, pagesHint: 'FIRST_AND_LAST_2', sealTarget: '自然资源部门红色公章', missingLevel: 'RED' },
+              vacant: { mode: 'CONDITIONAL', evidenceHint: '自然资源局《受理回执》（含预计下发时间）', template: '已核验自然资源局受理回执，同意先行通过，请在批文下发后5日内补录原件。' }
+            }
+          },
+          {
+            version: 3,
+            publishedAt: '2026-11-28 11:00',
+            publishedBy: '李敏',
+            note: '增加批文有效期距到期不足30天预警',
+            data: {
+              checkPoints: [
+                { text: '发文单位必须为省/市级自然资源主管部门', level: 'RED', needPage: true },
+                { text: '核对批准文号、批准用地面积与台账填报摘要一致', level: 'RED', needPage: true },
+                { text: '检查批文有效期，距到期不足 30 天提醒预警', level: 'YELLOW', needPage: false }
+              ],
+              seal: { enabled: true, pagesHint: 'FIRST_AND_LAST_2', sealTarget: '自然资源部门红色公章', missingLevel: 'RED' },
+              vacant: { mode: 'CONDITIONAL', evidenceHint: '自然资源局《受理回执》（含预计下发时间）', template: '已核验自然资源局受理回执，同意先行通过，请在批文下发后5日内补录原件。' }
+            }
+          }
+        ]
+      },
+      {
+        id: 4,
+        categoryCode: 'DOC_EIA_APPROVAL',
+        categoryName: '环境影响评价批复',
+        status: 'ENABLED',
+        activeVersion: 1,
+        hasDraft: false,
+        draft: null,
+        versions: [
+          {
+            version: 1,
+            publishedAt: '2026-11-18 17:20',
+            publishedBy: '张工',
+            note: '初始化环评批复规则',
+            data: {
+              checkPoints: [
+                { text: '发文单位须为生态环境主管部门', level: 'RED', needPage: true },
+                { text: '批复结论须明确为“原则同意”或“准予批准”', level: 'RED', needPage: true },
+                { text: '检查环评批复是否已超过 5 年未开工有效期', level: 'YELLOW', needPage: false }
+              ],
+              seal: { enabled: true, pagesHint: 'LAST_2', sealTarget: '生态环境部门红色公章', missingLevel: 'RED' },
+              vacant: { mode: 'CONDITIONAL', evidenceHint: '生态环境局受理公示截图或受理回执', template: '已核验环评受理佐证，同意先行通过，正式批复下发后请及时补录。' }
+            }
+          }
+        ]
+      },
+      {
+        id: 5,
+        categoryCode: 'DOC_DRAWING_APPROVAL',
+        categoryName: '施工图批复/审查合格书',
+        status: 'ENABLED',
+        activeVersion: 1,
+        hasDraft: false,
+        draft: null,
+        versions: [
+          {
+            version: 1,
+            publishedAt: '2026-11-22 10:00',
+            publishedBy: '张工',
+            note: '初始化施工图批复规则',
+            data: {
+              checkPoints: [
+                { text: '必须包含图审机构或交通/住建部门审查合格编号', level: 'RED', needPage: true },
+                { text: '审查结论明确为“审查合格”或“同意”', level: 'RED', needPage: true }
+              ],
+              seal: { enabled: true, pagesHint: 'FIRST_AND_LAST_1', sealTarget: '图审机构或主管部门红色公章', missingLevel: 'RED' },
+              vacant: { mode: 'FORBID', evidenceHint: '', template: '施工图审查合格书为强制要件，暂不支持空缺申报。' }
+            }
+          }
+        ]
+      }
+    ];
+
+    function getActiveVerObj(rule) {
+      if (!rule || rule.activeVersion === null) return null;
+      return rule.versions.find(v => v.version === rule.activeVersion) || null;
+    }
+
+    function getDisplayRuleData(rule) {
+      const activeObj = getActiveVerObj(rule);
+      return activeObj ? activeObj.data : rule.draft;
+    }
+
+    function getMaxVersion(rule) {
+      if (!rule.versions || !rule.versions.length) return 0;
+      return Math.max(...rule.versions.map(v => v.version));
+    }
+
+    // ==================== Tab 切换 ====================
+    document.querySelectorAll('.nav-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.nav-tab').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const target = btn.dataset.tab;
+        ['special', 'generic', 'vacant'].forEach(t => {
+          document.getElementById('tab-' + t).classList.toggle('hidden', t !== target);
+        });
+      });
+    });
+
+    // ==================== 渲染 特殊规则列表 ====================
+    const pagesHintMap = {
+      FIRST_AND_LAST_2: '首页 + 末2页',
+      LAST_2: '仅末2页',
+      FIRST_AND_LAST_1: '首页 + 末页'
+    };
+
+    function vacantTagHtml(mode) {
+      if (mode === 'FORBID') return '<span class="tag tag-red">🔴 严禁空缺</span>';
+      if (mode === 'CONDITIONAL') return '<span class="tag tag-amber">🟡 有条件放行</span>';
+      return '<span class="tag tag-blue">🟡 允许暂缺</span>';
+    }
+
+    function renderSpecialTable() {
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const st = document.getElementById('statusFilter').value;
+      const vc = document.getElementById('vacantFilter').value;
+
+      const filtered = specialRules.filter(r => {
+        const data = getDisplayRuleData(r);
+        if (q && !r.categoryName.toLowerCase().includes(q) && !(r.categoryCode || '').toLowerCase().includes(q)) return false;
+        if (st === 'ENABLED' && (r.status !== 'ENABLED' || r.activeVersion === null)) return false;
+        if (st === 'DISABLED' && (r.status !== 'DISABLED' || r.activeVersion === null)) return false;
+        if (st === 'HAS_DRAFT' && !r.hasDraft) return false;
+        if (vc !== 'ALL' && data.vacant.mode !== vc) return false;
+        return true;
+      });
+
+      const tbody = document.getElementById('ruleTableBody');
+      if (!filtered.length) {
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:32px; color:var(--gray-400);">暂无匹配的文件类别规则</td></tr>';
+      } else {
+        tbody.innerHTML = filtered.map(r => {
+          const data = getDisplayRuleData(r);
+          const canPublish = r.hasDraft || r.activeVersion === null;
+          const verCount = r.versions.length;
+          return `
+          <tr>
+            <td>
+              <div style="font-weight:600; color:var(--gray-900);">${r.categoryName}</div>
+              <div style="font-size:11.5px; color:var(--gray-500); margin-top:2px;">${data.checkPoints[0] ? data.checkPoints[0].text : '—'}</div>
+            </td>
+            <td>
+              <span class="tag tag-gray mono" title="${r.categoryCode || ''}" style="max-width:190px; overflow:hidden; text-overflow:ellipsis;">${r.categoryCode || '—'}</span>
+            </td>
+            <td><span class="tag tag-blue">${data.checkPoints.length} 条要点</span></td>
+            <td>
+              ${data.seal.enabled
+                ? `<span class="tag tag-green">已开启 · ${pagesHintMap[data.seal.pagesHint] || data.seal.pagesHint}</span>`
+                : `<span class="tag tag-gray">未开启</span>`}
+            </td>
+            <td>${vacantTagHtml(data.vacant.mode)}</td>
+            <td>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                ${r.activeVersion !== null
+                  ? `<span class="tag tag-green mono">● v${r.activeVersion} 生效中</span>`
+                  : `<span class="tag tag-gray">未发布</span>`}
+                ${r.hasDraft
+                  ? `<span class="tag tag-amber">📝 有待发布草稿</span>`
+                  : ''}
+              </div>
+            </td>
+            <td>
+              <label class="switch" title="${r.activeVersion === null ? '需先发布版本后方可启用' : '切换启用/停用'}">
+                <input type="checkbox" ${r.status === 'ENABLED' && r.activeVersion !== null ? 'checked' : ''} ${r.activeVersion === null ? 'disabled' : ''} onchange="toggleRuleStatus(${r.id}, this.checked)" />
+                <span class="slider"></span>
+              </label>
+            </td>
+            <td style="text-align:right; white-space:nowrap;">
+              <button class="btn btn-soft-blue btn-sm" onclick="openDrawer(${r.id})">编辑</button>
+              ${canPublish
+                ? `<button class="btn btn-primary btn-sm" style="margin-left:4px;" onclick="openPublishModalFromList(${r.id})">🚀 发布</button>`
+                : ''}
+              <button class="btn btn-secondary btn-sm" style="margin-left:4px;" onclick="openVersionDrawer(${r.id})" ${verCount === 0 ? 'disabled title="暂无已发布版本"' : ''}>版本 (${verCount})</button>
+              <button class="btn-danger-ghost" style="margin-left:4px;" onclick="confirmDeleteRule(${r.id})">删除</button>
+            </td>
+          </tr>
+        `;
+        }).join('');
+      }
+
+      // 更新计数
+      document.getElementById('cntSpecial').textContent = specialRules.length;
+      document.getElementById('kpiTotal').textContent = specialRules.length;
+      document.getElementById('kpiSeal').textContent = specialRules.filter(r => r.activeVersion !== null && r.status === 'ENABLED' && getDisplayRuleData(r).seal.enabled).length;
+    }
+
+    document.getElementById('searchInput').addEventListener('input', renderSpecialTable);
+    document.getElementById('statusFilter').addEventListener('change', renderSpecialTable);
+    document.getElementById('vacantFilter').addEventListener('change', renderSpecialTable);
+
+    function toggleRuleStatus(id, checked) {
+      const r = specialRules.find(x => x.id === id);
+      if (r) {
+        r.status = checked ? 'ENABLED' : 'DISABLED';
+        renderSpecialTable();
+        showToast(checked ? `✅ 《${r.categoryName}》规则已启用` : `⏸️ 《${r.categoryName}》已停用（将自动降级走通用底线规则）`);
+      }
+    }
+
+    // ==================== 渲染 通用底线规则 ====================
+    function renderGenericTable() {
+      document.getElementById('genericTableBody').innerHTML = genericRules.map(g => `
+        <tr>
+          <td><span class="mono" style="font-weight:700; color:var(--blue-600);">${g.code}</span></td>
+          <td>
+            <div style="font-weight:600; color:var(--gray-900);">${g.name}</div>
+            ${g.locked ? '<span class="tag tag-purple" style="margin-top:4px;">🔒 最高优·锁定</span>' : ''}
+          </td>
+          <td style="color:var(--gray-600);">${g.desc}</td>
+          <td><span class="tag tag-gray">${g.channel}</span></td>
+          <td>
+            ${g.level === 'RED'
+              ? '<span class="tag tag-red">🔴 红灯退回</span>'
+              : '<span class="tag tag-amber">🟡 黄灯预警</span>'}
+          </td>
+          <td>
+            <label class="switch">
+              <input type="checkbox" ${g.enabled ? 'checked' : ''} ${g.locked ? 'disabled' : ''} onchange="gToggle('${g.code}', this.checked)" />
+              <span class="slider"></span>
+            </label>
+          </td>
+        </tr>
+      `).join('');
+    }
+    function gToggle(code, val) {
+      const item = genericRules.find(x => x.code === code);
+      if (item) item.enabled = val;
+    }
+
+    // ==================== 空缺默认策略 ====================
+    function selectDefaultVacant(mode) {
+      defaultVacantMode = mode;
+      document.querySelectorAll('#defaultVacantCards .radio-card').forEach(c => {
+        c.classList.toggle('selected', c.dataset.mode === mode);
+      });
+    }
+    function saveDefaultVacant() {
+      const names = { FORBID: 'V1 严禁空缺', CONDITIONAL: 'V2 有条件放行', ALLOW: 'V3 允许暂缺' };
+      document.getElementById('kpiVacantDefault').textContent = names[defaultVacantMode];
+      showToast(`✅ 全局默认空缺兜底策略已切换为：${names[defaultVacantMode]}`);
+    }
+
+    // ==================== 右侧配置抽屉（分离：保存草稿 vs 发布版本） ====================
+    let editingRuleId = null;
+    let formCheckPoints = [];
+    let formVacantMode = 'FORBID';
+
+    function loadFormFromData(data) {
+      formCheckPoints = data.checkPoints.map(p => ({ ...p }));
+      renderFormCheckPoints();
+
+      document.getElementById('fSealEnabled').checked = data.seal.enabled;
+      document.getElementById('fSealPages').value = data.seal.pagesHint;
+      document.getElementById('fSealMissingLevel').value = data.seal.missingLevel;
+      document.getElementById('fSealTarget').value = data.seal.sealTarget;
+      toggleSealFields();
+
+      selectFormVacant(data.vacant.mode);
+      document.getElementById('fVacantEvidence').value = data.vacant.evidenceHint || '';
+      document.getElementById('fVacantTemplate').value = data.vacant.template || '';
+    }
+
+    function openDrawer(id) {
+      editingRuleId = id;
+      const r = id ? specialRules.find(x => x.id === id) : null;
+      document.getElementById('drawerTitle').textContent = r
+        ? `编辑特殊规则：《${r.categoryName}》（${r.categoryCode}）`
+        : '新增文件类别特殊规则';
+      const codeInput = document.getElementById('fCategoryCode');
+      codeInput.value = r ? (r.categoryCode || '') : '';
+      codeInput.readOnly = !!r;
+      document.getElementById('fCategoryCodeHint').textContent = r
+        ? '🔒 编码已锁定（作为华西主平台精确比对主键，不可修改）'
+        : '对齐华西 doc_file_category.code（仅支持字母/数字/._-，创建后锁定）';
+      document.getElementById('fCategoryName').value = r ? r.categoryName : '';
+      document.getElementById('fCategoryName').readOnly = false;
+
+      const draftBanner = document.getElementById('draftEditBanner');
+      if (r && r.hasDraft && r.activeVersion !== null) {
+        draftBanner.classList.remove('hidden');
+        document.getElementById('draftEditBannerText').textContent = `📝 当前正在编辑未发布草稿（线上正在生效的是 v${r.activeVersion}）`;
+      } else {
+        draftBanner.classList.add('hidden');
+      }
+
+      if (r) {
+        // 优先加载草稿，无草稿则加载当前生效版本
+        const sourceData = r.hasDraft && r.draft ? r.draft : getDisplayRuleData(r);
+        loadFormFromData(sourceData);
+        const nextVer = getMaxVersion(r) + 1;
+        document.getElementById('drawerVersionHint').textContent = r.activeVersion !== null
+          ? `线上生效：v${r.activeVersion} · 发布后将生成 v${nextVer}`
+          : '当前为未发布草稿 · 发布后将生成 v1';
+        document.getElementById('btnPublish').textContent = `🚀 保存并发布 v${nextVer}`;
+      } else {
+        loadFormFromData({
+          checkPoints: [{ text: '', level: 'RED', needPage: true }],
+          seal: { enabled: true, pagesHint: 'FIRST_AND_LAST_2', sealTarget: '', missingLevel: 'RED' },
+          vacant: { mode: 'FORBID', evidenceHint: '', template: '' }
+        });
+        document.getElementById('drawerVersionHint').textContent = '可先保存草稿暂存，或直接发布为 v1';
+        document.getElementById('btnPublish').textContent = '🚀 保存并发布 v1';
+      }
+
+      document.getElementById('ruleDrawerMask').classList.remove('hidden');
+    }
+
+    function closeDrawer() {
+      document.getElementById('ruleDrawerMask').classList.add('hidden');
+    }
+
+    function discardDraftInDrawer() {
+      const r = specialRules.find(x => x.id === editingRuleId);
+      if (!r || r.activeVersion === null) return;
+      openConfirmModal({
+        title: '放弃未发布草稿',
+        body: `确定要放弃《${r.categoryName}》当前的未发布草稿修改，并还原为线上正在生效的 <b>v${r.activeVersion}</b> 内容吗？`,
+        confirmText: '确认放弃草稿',
+        confirmClass: 'btn-danger',
+        onConfirm: () => {
+          r.hasDraft = false;
+          r.draft = null;
+          loadFormFromData(getActiveVerObj(r).data);
+          document.getElementById('draftEditBanner').classList.add('hidden');
+          renderSpecialTable();
+          showToast(`↩️ 已放弃草稿，还原为线上 v${r.activeVersion}`);
+        }
+      });
+    }
+
+    function renderFormCheckPoints() {
+      const wrap = document.getElementById('fCheckPoints');
+      wrap.innerHTML = formCheckPoints.map((cp, idx) => `
+        <div class="cp-item">
+          <div class="cp-idx">${idx + 1}</div>
+          <input type="text" class="form-control" value="${cp.text.replace(/"/g, '&quot;')}" placeholder="用大白话写清 AI 要核对什么..." oninput="formCheckPoints[${idx}].text=this.value" />
+          <select class="form-control" onchange="formCheckPoints[${idx}].level=this.value">
+            <option value="RED" ${cp.level === 'RED' ? 'selected' : ''}>🔴 红灯退回</option>
+            <option value="YELLOW" ${cp.level === 'YELLOW' ? 'selected' : ''}>🟡 黄灯预警</option>
+          </select>
+          <label style="font-size:12px; display:flex; align-items:center; gap:4px; white-space:nowrap;">
+            <input type="checkbox" ${cp.needPage ? 'checked' : ''} onchange="formCheckPoints[${idx}].needPage=this.checked" /> 报页码
+          </label>
+          <button class="btn-danger-ghost" onclick="removeCheckPointRow(${idx})" title="删除">删</button>
+        </div>
+      `).join('');
+    }
+
+    function addCheckPointRow() {
+      formCheckPoints.push({ text: '', level: 'RED', needPage: true });
+      renderFormCheckPoints();
+    }
+
+    function removeCheckPointRow(idx) {
+      if (formCheckPoints.length <= 1) return showToast('⚠️ 至少保留 1 条必核要点');
+      formCheckPoints.splice(idx, 1);
+      renderFormCheckPoints();
+    }
+
+    function toggleSealFields() {
+      const on = document.getElementById('fSealEnabled').checked;
+      document.getElementById('sealFieldsWrap').style.opacity = on ? '1' : '0.45';
+      document.getElementById('sealFieldsWrap').style.pointerEvents = on ? 'auto' : 'none';
+    }
+
+    function selectFormVacant(mode) {
+      formVacantMode = mode;
+      document.querySelectorAll('#fVacantCards .radio-card').forEach(c => {
+        c.classList.toggle('selected', c.dataset.mode === mode);
+      });
+      document.getElementById('fVacantExtra').classList.toggle('hidden', mode === 'FORBID');
+    }
+
+    function collectAndValidateForm() {
+      const code = document.getElementById('fCategoryCode').value.trim();
+      if (!code) { showToast('⚠️ 请填写文件类别编码（code）'); return null; }
+      if (!/^[A-Za-z0-9._-]{2,64}$/.test(code)) {
+        showToast('⚠️ 类别编码仅支持字母、数字、下划线、点和中划线（2~64位）');
+        return null;
+      }
+      const name = document.getElementById('fCategoryName').value.trim();
+      if (!name) { showToast('⚠️ 请填写文件类别名称'); return null; }
+      const cleanCps = formCheckPoints.filter(c => c.text.trim());
+      if (!cleanCps.length) { showToast('⚠️ 请至少填写 1 条有效的必核要点'); return null; }
+
+      return {
+        code,
+        name,
+        data: {
+          checkPoints: cleanCps,
+          seal: {
+            enabled: document.getElementById('fSealEnabled').checked,
+            pagesHint: document.getElementById('fSealPages').value,
+            sealTarget: document.getElementById('fSealTarget').value.trim(),
+            missingLevel: document.getElementById('fSealMissingLevel').value
+          },
+          vacant: {
+            mode: formVacantMode,
+            evidenceHint: document.getElementById('fVacantEvidence').value.trim(),
+            template: document.getElementById('fVacantTemplate').value.trim()
+          }
+        }
+      };
+    }
+
+    // 1. 仅保存草稿（不发布）
+    function saveRuleDraft() {
+      const form = collectAndValidateForm();
+      if (!form) return;
+
+      if (editingRuleId) {
+        const r = specialRules.find(x => x.id === editingRuleId);
+        r.categoryName = form.name;
+        r.draft = cloneData(form.data);
+        r.hasDraft = true;
+        showToast(r.activeVersion !== null
+          ? `💾 草稿已保存！线上仍生效 v${r.activeVersion}，确认后请点「发布」`
+          : `💾 《${form.name}》(${form.code}) 草稿已保存（尚未发布）`);
+      } else {
+        if (specialRules.some(r => (r.categoryCode || '').toLowerCase() === form.code.toLowerCase())) {
+          return showToast(`⚠️ 文件类别编码 ${form.code} 已存在，请直接编辑对应规则`);
+        }
+        specialRules.unshift({
+          id: Date.now(),
+          categoryCode: form.code,
+          categoryName: form.name,
+          status: 'DISABLED',
+          activeVersion: null,
+          hasDraft: true,
+          draft: cloneData(form.data),
+          versions: []
+        });
+        showToast(`💾 《${form.name}》(${form.code}) 已保存为草稿，请点击「🚀 发布」使其生效`);
+      }
+      closeDrawer();
+      renderSpecialTable();
+    }
+
+    // 2. 发布操作（从抽屉触发 或 从列表草稿直接触发）
+    function openPublishModalFromDrawer() {
+      const form = collectAndValidateForm();
+      if (!form) return;
+
+      if (!editingRuleId && specialRules.some(r => (r.categoryCode || '').toLowerCase() === form.code.toLowerCase())) {
+        return showToast(`⚠️ 文件类别编码 ${form.code} 已存在，请直接编辑对应规则`);
+      }
+
+      const existing = editingRuleId ? specialRules.find(x => x.id === editingRuleId) : null;
+      const nextVer = existing ? getMaxVersion(existing) + 1 : 1;
+
+      showPublishModal({
+        categoryCode: form.code,
+        categoryName: form.name,
+        nextVer,
+        onPublish: (note) => {
+          if (existing) {
+            existing.categoryName = form.name;
+            existing.versions.push({
+              version: nextVer,
+              publishedAt: nowTimeStr(),
+              publishedBy: '管理员',
+              note: note || `更新规则至 v${nextVer}`,
+              data: cloneData(form.data)
+            });
+            existing.activeVersion = nextVer;
+            existing.hasDraft = false;
+            existing.draft = null;
+            if (existing.versions.length === 1) existing.status = 'ENABLED';
+          } else {
+            specialRules.unshift({
+              id: Date.now(),
+              categoryCode: form.code,
+              categoryName: form.name,
+              status: 'ENABLED',
+              activeVersion: nextVer,
+              hasDraft: false,
+              draft: null,
+              versions: [{
+                version: 1,
+                publishedAt: nowTimeStr(),
+                publishedBy: '管理员',
+                note: note || '初始化规则并发布',
+                data: cloneData(form.data)
+              }]
+            });
+          }
+          closeDrawer();
+          renderSpecialTable();
+          showToast(`🚀 《${form.name}》(${form.code}) 已正式发布 v${nextVer} 并生效！`);
+        }
+      });
+    }
+
+    function openPublishModalFromList(id) {
+      const r = specialRules.find(x => x.id === id);
+      if (!r || !r.draft) return;
+      const nextVer = getMaxVersion(r) + 1;
+
+      showPublishModal({
+        categoryCode: r.categoryCode,
+        categoryName: r.categoryName,
+        nextVer,
+        onPublish: (note) => {
+          r.versions.push({
+            version: nextVer,
+            publishedAt: nowTimeStr(),
+            publishedBy: '管理员',
+            note: note || (nextVer === 1 ? '初始化规则并发布' : `基于草稿发布 v${nextVer}`),
+            data: cloneData(r.draft)
+          });
+          r.activeVersion = nextVer;
+          r.hasDraft = false;
+          r.draft = null;
+          if (r.versions.length === 1) r.status = 'ENABLED';
+          renderSpecialTable();
+          if (versionDrawerRuleId === r.id) renderVersionDrawer();
+          showToast(`🚀 《${r.categoryName}》(${r.categoryCode}) 已正式发布 v${nextVer} 并生效！`);
+        }
+      });
+    }
+
+    function showPublishModal({ categoryCode, categoryName, nextVer, onPublish }) {
+      document.getElementById('modalTitle').textContent = `🚀 发布新版本：${categoryName} (v${nextVer})`;
+      document.getElementById('modalBody').innerHTML = `
+        <div style="margin-bottom:12px;">
+          即将把 <span class="tag tag-gray mono">${categoryCode || '—'}</span> 的当前配置正式打包发布为 <span class="tag tag-green mono">v${nextVer}</span> 并设为线上生效版本。
+        </div>
+        <div class="form-group">
+          <label class="form-label">本次版本发布说明（选填，方便日后追溯或回退识别）</label>
+          <input type="text" id="publishNoteInput" class="form-control" placeholder="例如：补充红线附图核查要点 / 调整空缺容忍口径" />
+        </div>
+      `;
+      document.getElementById('modalFoot').innerHTML = `
+        <button class="btn btn-secondary" onclick="closeModal()">取消</button>
+        <button class="btn btn-primary" id="modalPublishConfirmBtn">确认发布 v${nextVer}</button>
+      `;
+      document.getElementById('modalPublishConfirmBtn').onclick = () => {
+        const note = document.getElementById('publishNoteInput').value.trim();
+        closeModal();
+        onPublish(note);
+      };
+      document.getElementById('modalMask').classList.remove('hidden');
+      setTimeout(() => document.getElementById('publishNoteInput')?.focus(), 50);
+    }
+
+    // ==================== 版本管理抽屉（查看快照 / 回退版本 / 删除历史版本） ====================
+    let versionDrawerRuleId = null;
+
+    function openVersionDrawer(id) {
+      versionDrawerRuleId = id;
+      renderVersionDrawer();
+      document.getElementById('versionDrawerMask').classList.remove('hidden');
+    }
+
+    function closeVersionDrawer() {
+      versionDrawerRuleId = null;
+      document.getElementById('versionDrawerMask').classList.add('hidden');
+    }
+
+    function renderVersionDrawer() {
+      const r = specialRules.find(x => x.id === versionDrawerRuleId);
+      if (!r) return;
+
+      document.getElementById('verDrawerTitle').textContent = `版本管理：《${r.categoryName}》`;
+      document.getElementById('verDrawerSub').textContent = `类别编码：${r.categoryCode || '—'} · 共 ${r.versions.length} 个已发布版本 · 支持回退或清理历史版本`;
+
+      const topBanner = document.getElementById('verDrawerTopBanner');
+      topBanner.innerHTML = r.hasDraft
+        ? `<div class="banner banner-amber" style="margin-bottom:14px; justify-content:space-between; align-items:center;">
+             <span>📝 检测到当前存在一份<b>尚未发布的草稿修改</b>（不影响下方已发布版本切换）。</span>
+             <button class="btn btn-primary btn-sm" onclick="openPublishModalFromList(${r.id})">🚀 立即发布草稿</button>
+           </div>`
+        : '';
+
+      const sorted = [...r.versions].sort((a, b) => b.version - a.version);
+      document.getElementById('verListWrap').innerHTML = sorted.map(v => {
+        const isActive = v.version === r.activeVersion;
+        const sealTxt = v.data.seal.enabled
+          ? `开启（${pagesHintMap[v.data.seal.pagesHint] || v.data.seal.pagesHint}）`
+          : '未开启';
+        const vacTxt = v.data.vacant.mode === 'FORBID' ? '严禁空缺' : v.data.vacant.mode === 'CONDITIONAL' ? '有条件放行' : '允许暂缺';
+        return `
+          <div class="ver-card ${isActive ? 'active-ver' : ''}">
+            <div class="ver-head">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <span class="mono" style="font-size:15px; font-weight:700; color:var(--gray-900);">v${v.version}</span>
+                ${isActive
+                  ? '<span class="tag tag-green">● 当前生效中</span>'
+                  : '<span class="tag tag-gray">历史版本</span>'}
+              </div>
+              <div style="display:flex; align-items:center; gap:6px;">
+                ${!isActive
+                  ? `<button class="btn btn-soft-amber btn-sm" onclick="confirmRollback(${r.id}, ${v.version})">↩️ 回退到此版本</button>`
+                  : ''}
+                <button class="btn btn-secondary btn-sm" onclick="toggleSnapshot(${v.version})">查看快照</button>
+                ${!isActive
+                  ? `<button class="btn-danger-ghost" onclick="confirmDeleteVersion(${r.id}, ${v.version})">删除版本</button>`
+                  : ''}
+              </div>
+            </div>
+            <div class="ver-meta">
+              <span>🕒 发布时间：${v.publishedAt}</span>
+              <span>👤 发布人：${v.publishedBy}</span>
+              <span>📌 摘要：${v.data.checkPoints.length}条要点 · 验章:${sealTxt} · 空缺:${vacTxt}</span>
+            </div>
+            <div style="font-size:12.5px; color:var(--gray-700);">
+              <b>发布说明：</b>${v.note || '无'}
+            </div>
+            <div id="snap-${v.version}" class="ver-snapshot hidden">
+              <div style="margin-bottom:6px;"><b>类别编码 (code)：</b><span class="mono">${r.categoryCode || '—'}</span></div>
+              <div style="font-weight:600; margin-bottom:6px; color:var(--gray-900);">必核要点快照：</div>
+              <ol style="margin:0 0 8px 18px; padding:0;">
+                ${v.data.checkPoints.map(cp => `
+                  <li style="margin-bottom:3px;">
+                    ${cp.text}
+                    <span class="tag ${cp.level==='RED'?'tag-red':'tag-amber'}" style="margin-left:4px;">${cp.level==='RED'?'红灯':'黄灯'}</span>
+                  </li>
+                `).join('')}
+              </ol>
+              <div><b>验章目标：</b>${v.data.seal.enabled ? (v.data.seal.sealTarget || '默认红章') : '未开启'}</div>
+              ${v.data.vacant.evidenceHint ? `<div style="margin-top:3px;"><b>空缺佐证要求：</b>${v.data.vacant.evidenceHint}</div>` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function toggleSnapshot(ver) {
+      const el = document.getElementById('snap-' + ver);
+      if (el) el.classList.toggle('hidden');
+    }
+
+    function confirmRollback(ruleId, targetVer) {
+      const r = specialRules.find(x => x.id === ruleId);
+      if (!r) return;
+      openConfirmModal({
+        title: '↩️ 确认回退版本',
+        body: `确定将《${r.categoryName}》的线上生效版本从 <b>v${r.activeVersion}</b> 回退至 <b>v${targetVer}</b> 吗？`
+          + (r.hasDraft ? '<div style="margin-top:8px; color:var(--amber-700); font-size:12.5px;">提示：回退仅切换线上生效版本，您当前未发布的草稿修改将继续保留。</div>' : ''),
+        confirmText: `确认回退至 v${targetVer}`,
+        confirmClass: 'btn-primary',
+        onConfirm: () => {
+          r.activeVersion = targetVer;
+          renderVersionDrawer();
+          renderSpecialTable();
+          showToast(`↩️ 《${r.categoryName}》已成功回退至 v${targetVer} 并生效！`);
+        }
+      });
+    }
+
+    function confirmDeleteVersion(ruleId, targetVer) {
+      const r = specialRules.find(x => x.id === ruleId);
+      if (!r) return;
+      if (r.activeVersion === targetVer) return showToast('⚠️ 当前生效版本不可删除');
+
+      openConfirmModal({
+        title: '🗑️ 确认删除历史版本',
+        body: `确定删除《${r.categoryName}》的历史版本 <b>v${targetVer}</b> 吗？删除后将无法再回退到该版本。`,
+        confirmText: '确认删除版本',
+        confirmClass: 'btn-danger',
+        onConfirm: () => {
+          r.versions = r.versions.filter(v => v.version !== targetVer);
+          renderVersionDrawer();
+          renderSpecialTable();
+          showToast(`🗑️ 已删除《${r.categoryName}》历史版本 v${targetVer}`);
+        }
+      });
+    }
+
+    // ==================== 删除整条规则 ====================
+    function confirmDeleteRule(id) {
+      const r = specialRules.find(x => x.id === id);
+      if (!r) return;
+      openConfirmModal({
+        title: '🗑️ 确认删除特殊规则',
+        body: `确定要删除 <b>《${r.categoryName}》</b>（编码 <span class="mono">${r.categoryCode || '—'}</span>）的特殊规则吗？<br/><span style="color:var(--gray-500); font-size:12.5px;">删除后将一并清除其 ${r.versions.length} 个历史版本记录，后续预审该类文件将自动降级走「通用底线规则 + 全局空缺兜底」。</span>`,
+        confirmText: '确认删除规则',
+        confirmClass: 'btn-danger',
+        onConfirm: () => {
+          specialRules = specialRules.filter(x => x.id !== id);
+          renderSpecialTable();
+          showToast(`🗑️ 已删除《${r.categoryName}》规则`);
+        }
+      });
+    }
+
+    // ==================== 通用模态确认框 ====================
+    function openConfirmModal({ title, body, confirmText, confirmClass, onConfirm }) {
+      document.getElementById('modalTitle').textContent = title;
+      document.getElementById('modalBody').innerHTML = body;
+      document.getElementById('modalFoot').innerHTML = `
+        <button class="btn btn-secondary" onclick="closeModal()">取消</button>
+        <button class="btn ${confirmClass || 'btn-primary'}" id="modalConfirmActionBtn">${confirmText || '确定'}</button>
+      `;
+      document.getElementById('modalConfirmActionBtn').onclick = () => {
+        closeModal();
+        onConfirm();
+      };
+      document.getElementById('modalMask').classList.remove('hidden');
+    }
+
+    function closeModal() {
+      document.getElementById('modalMask').classList.add('hidden');
+    }
+
+    // ==================== Toast 工具 ====================
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
+    }
+
+    // 初始化
+    renderSpecialTable();
+    renderGenericTable();
+  </script>
+</body>
+</html>

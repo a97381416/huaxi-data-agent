@@ -270,4 +270,45 @@ class SubAgentIsolationTest {
         assertTrue(sessionStore.loadHistory("root_zombie_1::demo-sub").isEmpty(),
                 "超时强停的半截失败轨迹不得写入 agentx_session 污染后续上下文");
     }
+
+    @Test
+    void subAgentLlmErrorTerminalReturnsStructuredErrorInsteadOfFakeSuccess() {
+        AgentTaskManager sharedTaskMgr = new AgentTaskManager();
+        ScriptedChatModel subLlm = new ScriptedChatModel();
+        subLlm.enqueue(Flux.error(new RuntimeException("400 Bad Request from POST /v1/chat/completions")));
+
+        ReactAgent subAgent = ReactAgent.builder()
+                .chatModel(subLlm)
+                .taskManager(sharedTaskMgr)
+                .maxRetries(0)
+                .enableCompaction(false)
+                .build();
+
+        ToolCallback subTool = new SubAgentTool("call_demo_sub", "demo-sub", "演示子助手", () -> subAgent);
+
+        ScriptedChatModel routerLlm = new ScriptedChatModel();
+        routerLlm.enqueue(Flux.just(
+                ScriptedChatModel.toolCallChunk("p_err", "call_demo_sub", "{\"task\":\"填报资料\"}")));
+        routerLlm.enqueue(Flux.just(ScriptedChatModel.textChunk("子助手报错已感知")));
+
+        ReactAgent router = ReactAgent.builder()
+                .chatModel(routerLlm)
+                .tools(List.of(subTool))
+                .taskManager(sharedTaskMgr)
+                .enableCompaction(false)
+                .build();
+
+        List<AgentStreamEvent> events = router.stream("我要填报资料", RunnableParams.of("root_err_1"))
+                .collectList()
+                .block(Duration.ofSeconds(10));
+
+        assertNotNull(events);
+        AgentStreamEvent subEnd = events.stream()
+                .filter(e -> e.getType() == AgentStreamEvent.Type.TOOL_END
+                        && "call_demo_sub".equals(e.getToolName()))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(subEnd.getResult().contains("\"error\""), "子助手出错应返回结构化 error JSON: " + subEnd.getResult());
+        assertFalse(subEnd.getResult().contains("子助手已完成任务"), "严禁伪装成已完成");
+    }
 }

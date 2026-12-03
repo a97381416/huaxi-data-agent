@@ -1,8 +1,8 @@
 <template>
   <div
     :id="`hitl-card-${card.decisionId}`"
-    class="rounded-xl border transition-all duration-300"
-    :class="cardWrapperClass"
+    class="border transition-all duration-300"
+    :class="[inSidebar ? 'rounded-lg' : 'rounded-xl', cardWrapperClass]"
   >
     <!-- 1. 待处理态（PENDING 且未本地超时） -->
     <template v-if="isPendingActive">
@@ -34,38 +34,32 @@
         <span class="min-w-0 flex-1 break-words">任务已转入后台等待您的审批（有效至 {{ card.expiresAt || '30分钟内' }}）</span>
       </div>
 
-      <div class="space-y-2.5 px-4 py-3 text-[13px] text-gray-700">
-        <div class="flex items-baseline gap-2">
-          <span class="w-18 shrink-0 text-gray-400">动作类型</span>
+      <div class="space-y-3 px-4 py-3.5 text-[13px] text-gray-700">
+        <div class="flex items-baseline gap-3">
+          <span class="w-16 shrink-0 text-xs text-gray-400">动作类型</span>
           <span class="min-w-0 flex-1 break-words font-semibold text-gray-900">{{ card.actionLabel || card.toolName }}</span>
         </div>
-        <div class="flex items-baseline gap-2">
-          <span class="w-18 shrink-0 text-gray-400">影响对象</span>
+        <div class="flex items-baseline gap-3">
+          <span class="w-16 shrink-0 text-xs text-gray-400">影响对象</span>
           <span class="min-w-0 flex-1 break-words font-medium text-gray-800">{{ card.targetSummary || card.actionSummary }}</span>
         </div>
-        <div v-if="card.keyParams && card.keyParams.length" class="flex items-start gap-2">
-          <span class="w-18 shrink-0 text-gray-400">关键参数</span>
-          <ul class="min-w-0 flex-1 space-y-1">
-            <li v-for="(kp, idx) in card.keyParams" :key="idx" class="flex items-baseline gap-1.5 text-xs">
-              <span class="shrink-0 text-gray-400">• {{ kp.label }}：</span>
-              <span class="min-w-0 flex-1 break-all font-medium text-gray-800">{{ kp.value }}</span>
-            </li>
-          </ul>
-        </div>
-
-        <!-- 原始参数 JSON 折叠区 -->
-        <div>
-          <button
-            type="button"
-            class="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700"
-            @click="showRaw = !showRaw"
-          >
-            <span>{{ showRaw ? '收起完整原始参数 JSON ▴' : '展开完整原始参数 JSON ▾' }}</span>
-          </button>
-          <pre
-            v-if="showRaw"
-            class="mt-1.5 max-h-44 overflow-auto rounded-lg bg-gray-900 p-2.5 font-mono text-[11px] leading-relaxed text-gray-100"
-          >{{ formattedRawPayload }}</pre>
+        <div v-if="card.keyParams && card.keyParams.length" class="flex items-start gap-3">
+          <span class="w-16 shrink-0 pt-2 text-xs text-gray-400">关键参数</span>
+          <div class="min-w-0 flex-1 overflow-hidden rounded-lg border border-amber-200/60 bg-amber-50/35 divide-y divide-amber-100/70">
+            <div
+              v-for="(kp, idx) in card.keyParams"
+              :key="idx"
+              class="flex items-start gap-3 px-3 py-2 text-xs"
+            >
+              <span class="w-16 shrink-0 text-gray-500">{{ kp.label }}</span>
+              <span
+                class="min-w-0 flex-1 break-words leading-relaxed"
+                :class="isCodeParam(kp) ? 'font-mono text-[11px] font-medium text-gray-800' : 'font-medium text-gray-900'"
+              >
+                {{ formatKeyParamValue(kp) }}
+              </span>
+            </div>
+          </div>
         </div>
 
         <!-- 二期 HITL：后续排队预览（只读） -->
@@ -164,7 +158,8 @@
     <!-- 2. 已消费/已批准留痕态 -->
     <div
       v-else-if="isApprovedOrConsumed"
-      class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs text-emerald-800"
+      class="flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-800"
+      :class="inSidebar ? 'px-2.5 py-2 leading-relaxed' : 'px-3.5 py-2'"
     >
       <div class="flex min-w-0 flex-1 items-start gap-2">
         <span class="shrink-0">✅</span>
@@ -182,7 +177,8 @@
     <!-- 3. 自动放行提示条（带一键撤销授权按钮） -->
     <div
       v-else-if="card.status === 'AUTO_APPROVED_BY_GRANT'"
-      class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs text-blue-800"
+      class="flex flex-wrap items-center justify-between gap-2 text-xs text-blue-800"
+      :class="inSidebar ? 'px-2.5 py-2 leading-relaxed' : 'px-3.5 py-2'"
     >
       <div class="flex min-w-0 flex-1 items-start gap-1.5">
         <span class="shrink-0">⚡</span>
@@ -204,7 +200,8 @@
     <!-- 4. 已拒绝留痕态 -->
     <div
       v-else-if="card.status === 'REJECTED'"
-      class="flex items-start gap-2 px-3.5 py-2 text-xs text-red-800"
+      class="flex items-start gap-2 text-xs text-red-800"
+      :class="inSidebar ? 'px-2.5 py-2 leading-relaxed' : 'px-3.5 py-2'"
     >
       <span class="shrink-0">❌</span>
       <span class="min-w-0 flex-1 break-words">
@@ -217,19 +214,21 @@
     <!-- 5. 过期失效态 -->
     <div
       v-else-if="isExpired"
-      class="flex items-center gap-2 px-3.5 py-2 text-xs text-gray-500"
+      class="flex items-start gap-2 text-xs text-gray-500"
+      :class="inSidebar ? 'px-2.5 py-2 leading-relaxed' : 'px-3.5 py-2'"
     >
-      <span>⌛</span>
-      <span>该审批单（{{ card.actionLabel || card.toolName }}）已于 {{ card.expiresAt || '超时' }} 过期失效，如需继续请重新发起</span>
+      <span class="shrink-0">⌛</span>
+      <span class="min-w-0 flex-1 break-words">该审批单（{{ card.actionLabel || card.toolName }}）已于 {{ card.expiresAt || '超时' }} 过期失效，如需继续请重新发起</span>
     </div>
 
     <!-- 6. 已被新消息取代态（TakeOver） -->
     <div
       v-else-if="card.status === 'SUPERSEDED'"
-      class="flex items-center gap-2 px-3.5 py-2 text-xs text-gray-500"
+      class="flex items-start gap-2 text-xs text-gray-500"
+      :class="inSidebar ? 'px-2.5 py-2 leading-relaxed' : 'px-3.5 py-2'"
     >
-      <span>⏹️</span>
-      <span>「{{ card.actionLabel || card.toolName }}」已被新对话取代（未执行）</span>
+      <span class="shrink-0">⏹️</span>
+      <span class="min-w-0 flex-1 break-words">「{{ card.actionLabel || card.toolName }}」已被新对话取代（未执行）</span>
     </div>
   </div>
 </template>
@@ -241,12 +240,12 @@ import { decideHitlDecision, revokeHitlGrant } from '@/api/hitl'
 
 const props = defineProps({
   card: { type: Object, required: true },
-  highlighted: { type: Boolean, default: false }
+  highlighted: { type: Boolean, default: false },
+  inSidebar: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['decided', 'expired', 'revoked'])
 
-const showRaw = ref(false)
 const rejectMode = ref(false)
 const rejectReason = ref('')
 const submitting = ref(false)
@@ -299,13 +298,16 @@ const formattedCountdown = computed(() => {
   return `${m}:${s}`
 })
 
-const formattedRawPayload = computed(() => {
-  try {
-    return JSON.stringify(props.card.rawPayload ?? {}, null, 2)
-  } catch {
-    return String(props.card.rawPayload || '')
-  }
-})
+function isCodeParam(kp) {
+  return /单号|编号|ID|批次/i.test(String(kp?.label || ''))
+}
+
+function formatKeyParamValue(kp) {
+  const raw = String(kp?.value ?? '').trim()
+  if (!raw) return '—'
+  const cleaned = raw.replace(/\(\d{15,}\)/g, '').trim()
+  return cleaned || raw
+}
 
 function startCountdown() {
   stopCountdown()

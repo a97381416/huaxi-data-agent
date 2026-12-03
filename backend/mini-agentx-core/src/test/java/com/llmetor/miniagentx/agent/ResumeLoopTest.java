@@ -1,5 +1,6 @@
 package com.llmetor.miniagentx.agent;
 
+import com.llmetor.miniagentx.interrupt.HitlParkException;
 import com.llmetor.miniagentx.interrupt.InMemoryPauseStateStore;
 import com.llmetor.miniagentx.model.AgentStreamEvent;
 import com.llmetor.miniagentx.model.PauseState;
@@ -18,6 +19,7 @@ import reactor.core.publisher.Flux;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -83,6 +85,10 @@ class ResumeLoopTest {
         PauseState snapshot = a.getInterruptedState(convId);
         assertEquals(1, snapshot.getPendingToolCalls().size(),
                 "LLM 流中断也应登记 pending toolCall");
+        assertTrue(snapshot.getMessagesJson().stream().anyMatch(j -> j.contains("本轮执行已被用户手动停止")),
+                "用户主动停止应写入明确停止语义占位文案，避免后续新提问误拼接");
+        assertFalse(snapshot.getMessagesJson().stream().anyMatch(j -> j.contains("轮次上限")),
+                "用户主动停止不应混用轮次上限占位文案");
         return snapshot;
     }
 
@@ -186,6 +192,73 @@ class ResumeLoopTest {
         assertNull(a.getInterruptedState("conv_none"));
         org.junit.jupiter.api.Assertions.assertThrows(Exception.class,
                 () -> a.resumeStream("conv_none", null).blockLast());
+    }
+
+    // ==================== 同轮伴随工具 + 向导卡 HITL 挂起恢复不丢 tool_call_id ====================
+
+    static class FillWizardMockTools {
+        final AtomicBoolean shouldPark = new AtomicBoolean(true);
+
+        @Tool(name = "TodoWrite", description = "更新计划")
+        public String todoWrite(String plan) {
+            return "计划已更新:" + plan;
+        }
+
+        @Tool(name = "open_fill_form", description = "打开填报表单卡")
+        public String openFillForm(String nodeId) {
+            if (shouldPark.get()) {
+                throw new HitlParkException("dec_fill_1", "等待用户填表");
+            }
+            return "表单暂存成功:" + nodeId;
+        }
+    }
+
+    @Test
+    void sameRoundSiblingToolPlusOpenFillFormParkPreservesAllToolResponsesOnResume() {
+        FillWizardMockTools wizardTools = new FillWizardMockTools();
+        ScriptedChatModel model = new ScriptedChatModel();
+        model.enqueue(Flux.just(
+                ScriptedChatModel.toolCallChunk("tc_todo_1", "TodoWrite", "{\"plan\":\"step3\"}"),
+                ScriptedChatModel.toolCallChunk("tc_form_1", "open_fill_form", "{\"nodeId\":\"n1\"}")));
+        model.enqueue(Flux.just(ScriptedChatModel.textChunk("暂存后继续完成")));
+
+        ReactAgent a = ReactAgent.builder()
+                .chatModel(model)
+                .instructions("你是填报专员")
+                .tools(List.of(ToolCallbacks.from(wizardTools)))
+                .thinkingMode(ThinkingMode.DISABLED)
+                .retryIntervalMs(50)
+                .stateStore(new InMemoryPauseStateStore())
+                .build();
+
+        String conv = "conv_fill_park_sibling";
+        List<AgentStreamEvent> parkEvents = a.stream("打开表单", RunnableParams.of(conv))
+                .collectList()
+                .block();
+        assertNotNullEvents(parkEvents);
+        assertEquals(AgentStreamEvent.Type.PAUSED,
+                parkEvents.get(parkEvents.size() - 1).getType());
+
+        // 模拟用户完成表单提交后触发慢路径恢复
+        wizardTools.shouldPark.set(false);
+        List<AgentStreamEvent> resumeEvents = a.resumeStream(conv, null)
+                .collectList()
+                .block();
+        assertNotNullEvents(resumeEvents);
+        assertEquals(AgentStreamEvent.Type.COMPLETE,
+                resumeEvents.get(resumeEvents.size() - 1).getType());
+
+        List<Message> resumePrompt = model.capturedPrompts.get(model.capturedPrompts.size() - 1).getInstructions();
+        assertTrue(hasToolResponse(resumePrompt, "计划已更新:step3"),
+                "同轮伴随 TodoWrite 响应绝不能丢失: " + resumePrompt);
+        assertTrue(hasToolResponse(resumePrompt, "表单暂存成功:n1"),
+                "恢复重放的 open_fill_form 响应必须存在: " + resumePrompt);
+        assertFalse(hasToolResponse(resumePrompt, "[占位]"),
+                "占位响应应已被剥离: " + resumePrompt);
+    }
+
+    private static void assertNotNullEvents(List<AgentStreamEvent> events) {
+        assertTrue(events != null && !events.isEmpty());
     }
 
     // ==================== 工具方法 ====================

@@ -19,6 +19,10 @@
             <groupId>com.llmetor</groupId>
             <artifactId>mini-agentx-core</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.llmetor</groupId>
+            <artifactId>data-agent-memory</artifactId>
+        </dependency>
 
         <!-- 主模型 MiniMax M3（OpenAI 兼容端点，思考走 <think> 标签由内核 THINK_TAG 解析） -->
         <dependency>

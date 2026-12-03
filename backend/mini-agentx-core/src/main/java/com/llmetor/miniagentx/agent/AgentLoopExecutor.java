@@ -343,6 +343,14 @@ public class AgentLoopExecutor {
     /** 占位工具响应标记（与 placeholderResponses 文案一致，恢复时据此识别可替换的占位行） */
     private static final String PLACEHOLDER_MARKER = "[占位]";
 
+    /** 达到最大轮次上限触发 forceFinal 时的占位文案 */
+    private static final String PLACEHOLDER_MAX_ROUNDS =
+            PLACEHOLDER_MARKER + " 本轮工具调用已达最大轮次上限，请基于已有信息作答。";
+
+    /** 用户手动停止（USER_INTERRUPT）时的占位文案：明确告知模型已放弃本轮，防后续新提问被跨轮污染 */
+    private static final String PLACEHOLDER_USER_INTERRUPT =
+            PLACEHOLDER_MARKER + " 本轮执行已被用户手动停止，工具调用已取消。若用户随后提出新问题，视为已放弃本轮未完成请求，无需延续或拼接本轮的查询条件。";
+
     /**
      * 从 PauseState 快照重建消息链并续跑：
      * 反序列化快照链 → 剥离链尾中断占位响应 → 按 resume 语义回灌工具结果
@@ -923,7 +931,7 @@ public class AgentLoopExecutor {
             // forceFinal：占位响应补配对 → 不带工具再调一次逼出最终答案
             synchronized (this) {
                 // 追加消息上下文
-                appendToolResponses(placeholderResponses(merged));
+                appendToolResponses(placeholderResponses(merged, PLACEHOLDER_MAX_ROUNDS));
             }
             log.info("达到 maxRounds={}，进入 forceFinal 终轮: convId={}", maxRounds, conversationId());
             scheduleRound(true);
@@ -944,10 +952,8 @@ public class AgentLoopExecutor {
         // 批量调用该轮的工具集合，填充对应的工具调用结果（用本轮工具映射——含已发现的延迟工具）
         toolExecutor.executeAsync(calls, rs.toolMap, params, conversationId(), sessionId, interruptCtx, sink, emitLock,
                 toolPool,
-                (decId, currentIndex, completedOutcomes) -> preSaveHitlSnapshot(
-                        decId, calls.get(currentIndex),
-                        currentIndex + 1 < calls.size() ? calls.subList(currentIndex + 1, calls.size()) : List.of(),
-                        completedOutcomes),
+                (decId, currentCall, remainingCalls, completedOutcomes) -> preSaveHitlSnapshot(
+                        decId, currentCall, remainingCalls, completedOutcomes),
                 (decId, parkedCall, remainingCalls, completedOutcomes) -> handleHitlPark(
                         decId, parkedCall, remainingCalls, completedOutcomes),
                 outcomes -> {
@@ -1039,7 +1045,7 @@ public class AgentLoopExecutor {
                     interruptCtx.enterToolExecution(merged.stream()
                             .map(tc -> new PauseState.PendingToolCall(tc.id(), tc.name(), tc.arguments()))
                             .toList());
-                    appendToolResponses(placeholderResponses(merged));
+                    appendToolResponses(placeholderResponses(merged, PLACEHOLDER_USER_INTERRUPT));
                 }
                 accumulateTokens(rs);
             } else {
@@ -1081,7 +1087,7 @@ public class AgentLoopExecutor {
             break;
         }
         if (!dangling.isEmpty()) {
-            appendToolResponses(placeholderResponses(dangling));
+            appendToolResponses(placeholderResponses(dangling, PLACEHOLDER_USER_INTERRUPT));
         }
     }
 
@@ -1344,11 +1350,10 @@ public class AgentLoopExecutor {
     }
 
     // 任务未正常完成时、针对未匹配对的工具、填充响应response结果。保证【工具调用 --- 工具结果返回】成对出现
-    private List<ToolResponseMessage.ToolResponse> placeholderResponses(List<ToolCall> calls) {
+    private List<ToolResponseMessage.ToolResponse> placeholderResponses(List<ToolCall> calls, String text) {
         List<ToolResponseMessage.ToolResponse> list = new ArrayList<>();
         for (ToolCall tc : calls) {
-            list.add(new ToolResponseMessage.ToolResponse(tc.id(), tc.name(),
-                    "[占位] 本轮工具调用未产生真实结果（轮次上限/中断），请基于已有信息作答。"));
+            list.add(new ToolResponseMessage.ToolResponse(tc.id(), tc.name(), text));
         }
         return list;
     }

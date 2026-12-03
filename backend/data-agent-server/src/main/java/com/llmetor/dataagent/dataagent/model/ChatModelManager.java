@@ -81,6 +81,8 @@ public class ChatModelManager {
 
     /** ChatModel 实例缓存：code|配置指纹 → 实例（惰性构建，写操作清空） */
     private final Map<String, ChatModel> instances = new ConcurrentHashMap<>();
+    /** 配置变更回调（如通知长期记忆模块重置蒸馏模型关思考能力缓存） */
+    private final List<Runnable> invalidateListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     public ChatModelManager(javax.sql.DataSource dataSource,
                             AgentxChatModelMapper mapper,
@@ -586,9 +588,23 @@ public class ChatModelManager {
         moveDefaultTo(enabled.get(0).getId());
     }
 
+    /** 注册模型配置变更回调 */
+    public void addInvalidateListener(Runnable listener) {
+        if (listener != null) {
+            invalidateListeners.add(listener);
+        }
+    }
+
     /** 写操作后清实例缓存（下一请求按新配置重建，运行中会话用旧实例跑完） */
     private void invalidate() {
         instances.clear();
+        for (Runnable listener : invalidateListeners) {
+            try {
+                listener.run();
+            } catch (Exception e) {
+                log.debug("[ChatModelManager] 模型失效回调执行异常（忽略）: {}", e.getMessage());
+            }
+        }
     }
 
     private static String blankToNull(String s) {

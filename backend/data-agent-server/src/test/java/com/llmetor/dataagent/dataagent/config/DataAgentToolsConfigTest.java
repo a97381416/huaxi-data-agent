@@ -7,12 +7,17 @@ import com.llmetor.dataagent.dataagent.action.fill.ListMyDraftsTool;
 import com.llmetor.dataagent.dataagent.action.fill.ListMyProjectsTool;
 import com.llmetor.dataagent.dataagent.action.fill.ListPhaseTreeTool;
 import com.llmetor.dataagent.dataagent.action.fill.ListReviewOptionsTool;
+import com.llmetor.dataagent.dataagent.action.fill.OpenFillFormTool;
+import com.llmetor.dataagent.dataagent.action.fill.OpenFillLocatorTool;
+import com.llmetor.dataagent.dataagent.action.fill.PrefillFillFormTool;
 import com.llmetor.dataagent.dataagent.action.fill.SubmitLedgerForReviewTool;
 import com.llmetor.dataagent.dataagent.action.review.ApproveTaskTool;
 import com.llmetor.dataagent.dataagent.action.review.GetReviewDetailTool;
 import com.llmetor.dataagent.dataagent.action.review.ListCoauditOptionsTool;
 import com.llmetor.dataagent.dataagent.action.review.ListReviewTasksTool;
+import com.llmetor.dataagent.dataagent.action.review.OpenReviewWorkbenchTool;
 import com.llmetor.dataagent.dataagent.action.review.PartialApproveLedgerTool;
+import com.llmetor.dataagent.dataagent.action.review.PrefillReviewWorkbenchTool;
 import com.llmetor.dataagent.dataagent.action.review.RejectTaskTool;
 import com.llmetor.dataagent.dataagent.action.task.CancelConfirmTool;
 import com.llmetor.dataagent.dataagent.action.task.GetTaskDetailTool;
@@ -76,17 +81,29 @@ class DataAgentToolsConfigTest {
                 mock(ListReviewOptionsTool.class),
                 mock(FillFileEntryTool.class),
                 mock(SubmitLedgerForReviewTool.class),
+                mock(OpenFillLocatorTool.class),
+                mock(OpenFillFormTool.class),
+                mock(PrefillFillFormTool.class),
                 mock(ListReviewTasksTool.class),
                 mock(GetReviewDetailTool.class),
                 mock(ListCoauditOptionsTool.class),
                 mock(ApproveTaskTool.class),
                 mock(RejectTaskTool.class),
-                mock(PartialApproveLedgerTool.class));
+                mock(PartialApproveLedgerTool.class),
+                mock(OpenReviewWorkbenchTool.class),
+                mock(PrefillReviewWorkbenchTool.class));
 
         assertHasHitlTools("dataAnalysisTools", groups.dataAnalysisTools());
         assertHasHitlTools("declarantFillTools", groups.declarantFillTools());
         assertHasHitlTools("reviewerWorkflowTools", groups.reviewerWorkflowTools());
         assertHasHitlTools("declarantWorkflowTools", groups.declarantWorkflowTools());
+
+        Set<String> fillNames = groups.declarantFillTools().stream()
+                .map(t -> t.getToolDefinition().name())
+                .collect(Collectors.toSet());
+        assertTrue(fillNames.contains(OpenFillLocatorTool.TOOL_NAME));
+        assertTrue(fillNames.contains(OpenFillFormTool.TOOL_NAME));
+        assertTrue(fillNames.contains(PrefillFillFormTool.TOOL_NAME));
     }
 
     private static void assertHasHitlTools(String groupName, List<ToolCallback> tools) {

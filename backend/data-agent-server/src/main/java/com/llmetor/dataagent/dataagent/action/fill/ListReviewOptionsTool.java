@@ -1,6 +1,7 @@
 package com.llmetor.dataagent.dataagent.action.fill;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.llmetor.dataagent.dataagent.action.ActionAuditLogger;
 import com.llmetor.dataagent.dataagent.action.RestActionClient;
 import lombok.extern.slf4j.Slf4j;
@@ -9,7 +10,11 @@ import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 提审选项工具（M-E2，读）：提审配置首屏数据（交互全走对话）。
@@ -78,6 +83,7 @@ public class ListReviewOptionsTool {
                     contextSupport.findProject(projectIdOrName, token, tenant);
             // 子阶段定位：数字串按 ID 直用，名称/编码走阶段树/resolve-phase
             String subStageId;
+            String subStageName = "";
             String subStageLabel;
             Long subStageNum = FillContextSupport.parseLong(subStageIdOrNameOrCode);
             if (subStageNum != null) {
@@ -87,6 +93,7 @@ public class ListReviewOptionsTool {
                 FillContextSupport.PhaseTarget phase =
                         contextSupport.resolvePhase(project, subStageIdOrNameOrCode, token, tenant);
                 subStageId = phase.phaseId();
+                subStageName = phase.phaseName();
                 subStageLabel = "phase:" + subStageId + "(" + phase.phaseName() + ")";
             }
 
@@ -104,6 +111,19 @@ public class ListReviewOptionsTool {
                     "/system/dept/simple-list", null, token, tenant);
             requireOk(dr, "查询部门列表");
 
+            Map<String, String> deptNameById = new LinkedHashMap<>();
+            List<JsonNode> deptList = new ArrayList<>();
+            if (dr.data() != null && dr.data().isArray()) {
+                for (JsonNode d : dr.data()) {
+                    deptList.add(d);
+                    String did = d.path("id").asText("");
+                    String dname = d.path("name").asText("");
+                    if (!did.isEmpty() && !dname.isEmpty()) {
+                        deptNameById.put(did, dname);
+                    }
+                }
+            }
+
             auditLogger.log(ActionAuditLogger.entry()
                     .conversationId(conversationId).userId(uid)
                     .tool("listReviewOptions").action("list")
@@ -113,23 +133,50 @@ public class ListReviewOptionsTool {
                     .build());
 
             int recommendCnt = 0;
+            Set<String> recommendedIds = new LinkedHashSet<>();
             StringBuilder sb = new StringBuilder("## 提审配置选项（项目：")
                     .append(project.projectName()).append("）\n\n### 常用审核人（按本子阶段历史推荐）\n");
             for (JsonNode a : r.data()) {
                 recommendCnt++;
+                String recId = a.path("userId").asText("");
+                if (!recId.isEmpty()) {
+                    recommendedIds.add(recId);
+                }
                 sb.append("- ").append(a.path("nickname").asText(""))
                         .append("（").append(a.path("deptName").asText("—"))
                         .append("，被选 ").append(a.path("selectedCount").asInt(0))
                         .append(" 次/实审 ").append(a.path("actedCount").asInt(0)).append(" 次）ID:")
-                        .append(a.path("userId").asText()).append('\n');
+                        .append(recId).append('\n');
             }
             if (recommendCnt == 0) {
-                sb.append("- （暂无历史推荐，请按部门选择审核人）\n");
+                sb.append("- （暂无本子阶段历史推荐，请从下方可选审核人清单中选择具体人员）\n");
             }
 
-            sb.append("\n### 部门（按部门选人）\n");
+            // 首屏即拉取可选审核人清单（禁止仅返回部门导致选择卡只能选部门）
+            List<CandidateUser> candidateUsers = fetchCandidateUsers(deptList, deptNameById, token, tenant);
+            sb.append("\n### 可选审核人（具体人员列表，直接作为选择卡选项）\n");
+            if (candidateUsers.isEmpty()) {
+                sb.append("- （暂未拉取到全量人员，可按部门 ID 查询或按姓名关键字反查）\n");
+            } else {
+                int shown = 0;
+                for (CandidateUser cu : candidateUsers) {
+                    if (shown++ >= 50) {
+                        break;
+                    }
+                    sb.append("- ").append(cu.name());
+                    if (!cu.deptName().isEmpty()) {
+                        sb.append("（").append(cu.deptName()).append("）");
+                    }
+                    if (recommendedIds.contains(cu.id())) {
+                        sb.append(" [常用推荐]");
+                    }
+                    sb.append(" ID:").append(cu.id()).append('\n');
+                }
+            }
+
+            sb.append("\n### 部门（仅用于按部门筛选人员，不可直接作为审核人选项）\n");
             int deptCnt = 0;
-            for (JsonNode d : dr.data()) {
+            for (JsonNode d : deptList) {
                 if (deptCnt++ < 30) {
                     sb.append("- ").append(d.path("name").asText()).append("（ID:").append(d.path("id").asText()).append("）\n");
                 }
@@ -153,15 +200,25 @@ public class ListReviewOptionsTool {
                 int userCnt = 0;
                 for (JsonNode u : listNode) {
                     userCnt++;
-                    sb.append("- ").append(u.path("nickname").asText("")).append("（ID:")
-                            .append(u.path("id").asText()).append("）\n");
+                    String uDept = u.path("deptName").asText(deptNameById.getOrDefault(deptId.trim(), ""));
+                    sb.append("- ").append(u.path("nickname").asText(""))
+                            .append(uDept.isEmpty() ? "" : "（" + uDept + "）")
+                            .append("（ID:").append(u.path("id").asText()).append("）\n");
                 }
                 if (userCnt == 0) {
                     sb.append("- （该部门暂无人员）\n");
                 }
             }
 
-            sb.append("\n请收集：① 提交说明（必填）② 审核人（常用推荐或按部门选择，可多选，会签）。")
+            // 基于草稿实际填报内容生成默认提交说明建议
+            String defaultSubmitRemark = buildDefaultSubmitRemark(
+                    project.projectId(), project.projectName(), subStageId, subStageName, token, tenant);
+            sb.append("\n### 建议默认提交说明（用于 Q2 defaultValue 预填）\n- ")
+                    .append(defaultSubmitRemark).append('\n');
+
+            sb.append("\n请收集：① 审核人（必须是具体人员姓名，支持多选会签，严禁只放部门名称！）② 提交说明（必填，须附带默认内容）。")
+                    .append("若调用 ask_user_question(required=true)：Q1 用 multiple（也可 single）且 options 只能放具体人员（如「张三（工程管理部）」），")
+                    .append("所属部门放进 optionDescriptions；Q2（type=\"text\"）必须传入 defaultValue=\"").append(defaultSubmitRemark).append("\"。")
                     .append("用户配置完成后，把 projectIdOrName=")
                     .append(project.projectId())
                     .append(" + submitRemark + assigneeIds 传给 submitLedgerForReview 首轮生成提审计划。");
@@ -225,6 +282,157 @@ public class ListReviewOptionsTool {
         }
         sb.append("确定后以对应 ID 作为 assigneeIds 重新发起提审/重提首轮。");
         return sb.toString();
+    }
+
+    private record CandidateUser(String id, String name, String deptName) {
+    }
+
+    /** 拉取首屏可选审核人：优先全量分页，无结果时按前几个部门兜底聚合（均 fail-soft） */
+    private List<CandidateUser> fetchCandidateUsers(List<JsonNode> deptList,
+                                                    Map<String, String> deptNameById,
+                                                    String token, Long tenant) {
+        Map<String, CandidateUser> byId = new LinkedHashMap<>();
+        try {
+            RestActionClient.ActionResult ur = restActionClient.get(
+                    "/system/user/page-for-ignore-auth",
+                    FillContextSupport.query("pageNo", "1", "pageSize", "50"),
+                    token, tenant);
+            if (ur.success() && ur.data() != null) {
+                collectUsers(extractUserList(ur.data()), "", deptNameById, byId);
+            }
+        } catch (Exception e) {
+            log.debug("[review-options] 全量查询可选审核人失败，尝试按部门聚合: {}", e.getMessage());
+        }
+
+        if (byId.isEmpty() && deptList != null) {
+            int maxDepts = Math.min(8, deptList.size());
+            for (int i = 0; i < maxDepts; i++) {
+                JsonNode d = deptList.get(i);
+                String did = d.path("id").asText("");
+                String dname = d.path("name").asText("");
+                if (did.isEmpty()) {
+                    continue;
+                }
+                try {
+                    RestActionClient.ActionResult ur = restActionClient.get(
+                            "/system/user/page-for-ignore-auth",
+                            FillContextSupport.query("deptId", did, "pageNo", "1", "pageSize", "30"),
+                            token, tenant);
+                    if (ur.success() && ur.data() != null) {
+                        collectUsers(extractUserList(ur.data()), dname, deptNameById, byId);
+                    }
+                } catch (Exception ignored) {
+                    // 单部门失败不影响整体选项展示
+                }
+            }
+        }
+        return new ArrayList<>(byId.values());
+    }
+
+    private static JsonNode extractUserList(JsonNode data) {
+        JsonNode list = data.path("list");
+        if (list.isMissingNode() || !list.isArray()) {
+            return data;
+        }
+        return list;
+    }
+
+    private static void collectUsers(JsonNode listNode, String fallbackDeptName,
+                                     Map<String, String> deptNameById,
+                                     Map<String, CandidateUser> out) {
+        if (listNode == null || !listNode.isArray()) {
+            return;
+        }
+        for (JsonNode u : listNode) {
+            String id = u.path("id").asText("");
+            String name = u.path("nickname").asText("");
+            if (id.isEmpty() || name.isEmpty() || out.containsKey(id)) {
+                continue;
+            }
+            String deptName = u.path("deptName").asText("");
+            if (deptName.isEmpty()) {
+                deptName = deptNameById.getOrDefault(u.path("deptId").asText(""), fallbackDeptName);
+            }
+            out.put(id, new CandidateUser(id, name, deptName == null ? "" : deptName));
+        }
+    }
+
+    /** 根据当前草稿实际已填报内容生成默认提交说明（fail-soft） */
+    private String buildDefaultSubmitRemark(String projectId, String projectName, String subStageId,
+                                            String subStageName, String token, Long tenant) {
+        String stageDisplay = (subStageName != null && !subStageName.isBlank()) ? subStageName : "";
+        try {
+            String draftId = contextSupport.findDraftLedgerId(subStageId, projectId, token, tenant);
+            if (draftId != null) {
+                FillContextSupport.LedgerView ledger = contextSupport.loadLedgerDetail(draftId, token, tenant);
+                if (stageDisplay.isEmpty() && !ledger.phaseName().isEmpty()) {
+                    stageDisplay = ledger.phaseName();
+                }
+                Set<String> filledNodes = new LinkedHashSet<>();
+                int obtained = 0;
+                int vacant = 0;
+                int na = 0;
+                int other = 0;
+                int totalFilled = 0;
+                for (ObjectNode row : ledger.rows()) {
+                    int st = row.path("notApplicable").asInt(-1);
+                    if (st < 0) {
+                        continue;
+                    }
+                    totalFilled++;
+                    String nName = ledger.nodeNames().getOrDefault(row.path("nodeId").asText(""), "");
+                    if (!nName.isEmpty()) {
+                        filledNodes.add(nName);
+                    }
+                    switch (st) {
+                        case 0 -> obtained++;
+                        case 1 -> vacant++;
+                        case 2 -> na++;
+                        default -> other++;
+                    }
+                }
+                if (totalFilled > 0) {
+                    StringBuilder remark = new StringBuilder("已完成「").append(projectName);
+                    if (!stageDisplay.isEmpty()) {
+                        remark.append("·").append(stageDisplay);
+                    }
+                    remark.append("」资料填报");
+                    if (!ledger.docNumber().isEmpty()) {
+                        remark.append("（批次 ").append(ledger.docNumber()).append("）");
+                    }
+                    remark.append("：");
+                    if (!filledNodes.isEmpty()) {
+                        List<String> nodeList = new ArrayList<>(filledNodes);
+                        int limit = Math.min(3, nodeList.size());
+                        remark.append("本次提报「").append(String.join("、", nodeList.subList(0, limit))).append("」");
+                        if (nodeList.size() > 3) {
+                            remark.append("等 ").append(nodeList.size()).append(" 个节点");
+                        }
+                        remark.append("共 ").append(totalFilled).append(" 项");
+                    } else {
+                        remark.append("共填报 ").append(totalFilled).append(" 项");
+                    }
+                    List<String> stats = new ArrayList<>();
+                    if (obtained > 0) stats.add("已取得 " + obtained + " 项");
+                    if (na > 0) stats.add("不涉及 " + na + " 项");
+                    if (vacant > 0) stats.add("空缺 " + vacant + " 项");
+                    if (other > 0) stats.add("其他 " + other + " 项");
+                    if (!stats.isEmpty()) {
+                        remark.append("（").append(String.join("，", stats)).append("）");
+                    }
+                    remark.append("，请审核。");
+                    return remark.toString();
+                }
+            }
+        } catch (Exception e) {
+            log.debug("[review-options] 生成默认提交说明降级: {}", e.getMessage());
+        }
+        StringBuilder fallback = new StringBuilder("已完成「").append(projectName);
+        if (!stageDisplay.isEmpty()) {
+            fallback.append("·").append(stageDisplay);
+        }
+        fallback.append("」资料填报，申请提交部门审核。");
+        return fallback.toString();
     }
 
     private static boolean isBlank(String s) {

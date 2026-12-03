@@ -1,8 +1,8 @@
 <template>
   <div
     :id="`hitl-card-${card.decisionId}`"
-    class="rounded-xl border transition-all duration-300"
-    :class="wrapperClass"
+    class="border transition-all duration-300"
+    :class="[inSidebar ? 'rounded-lg' : 'rounded-xl', wrapperClass]"
     @keydown.enter="onEnterKey"
   >
     <!-- 1. 待处理态（步骤问答卡） -->
@@ -49,6 +49,11 @@
         <span class="min-w-0 break-words">选择确认已转入后台等待（有效至 {{ card.expiresAt || '30分钟内' }}），可随时完成选择后继续</span>
       </div>
 
+      <!-- 卡片顶部只读业务上下文区（contextMarkdown）：让用户无需翻抽屉即可对照作答，消除盲选 -->
+      <div v-if="contextMd && isPendingActive" class="border-b border-blue-100 bg-gray-50/70 px-4 py-2.5">
+        <div class="thin-scroll max-h-56 overflow-y-auto text-[12px] leading-relaxed text-gray-700 report-md" v-html="contextMdHtml"></div>
+      </div>
+
       <div v-if="!questions.length" class="px-4 py-5 text-center text-xs text-gray-500">
         {{ isRequired ? '暂无待确认问题项。' : '暂无需要补充的细节问题，您可以直接跳过让 AI 继续执行。' }}
       </div>
@@ -61,9 +66,9 @@
           </span>
         </div>
 
-        <!-- 选项搜索框（候选项 > 6 时自动显示） -->
+        <!-- 选项搜索框（候选项 > 5 时自动显示） -->
         <div
-          v-if="(currentQ.type === 'single' || currentQ.type === 'multiple') && (currentQ.options || []).length > 6"
+          v-if="(currentQ.type === 'single' || currentQ.type === 'multiple') && (currentQ.options || []).length > 5"
           class="relative"
         >
           <input
@@ -202,7 +207,7 @@
           <el-input
             v-model="textAnswers[currentQ.id]"
             type="textarea"
-            :rows="2"
+            :rows="3"
             placeholder="请输入您的补充说明..."
             maxlength="400"
             show-word-limit
@@ -223,9 +228,21 @@
           >
             跳过，让AI自行决定
           </el-button>
-          <span v-else-if="footerHintText" class="truncate text-[11px] text-gray-500" :title="footerHintText">
-            💡 {{ footerHintText }}
-          </span>
+          <template v-else>
+            <el-button
+              size="small"
+              plain
+              type="danger"
+              :disabled="submitting"
+              :loading="submitting && activeOption === 'ABORTED'"
+              @click="submitAbort"
+            >
+              终止任务
+            </el-button>
+            <span v-if="footerHintText" class="truncate text-[11px] text-gray-500" :title="footerHintText">
+              💡 {{ footerHintText }}
+            </span>
+          </template>
         </div>
         <div class="flex shrink-0 items-center gap-2">
           <el-button
@@ -260,17 +277,35 @@
     </template>
 
     <!-- 2. 已作答留痕条 -->
-    <div v-else-if="card.status === 'ANSWERED'" class="px-3.5 py-2 text-xs text-blue-900">
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex min-w-0 flex-1 items-center gap-2">
+    <div
+      v-else-if="card.status === 'ANSWERED'"
+      class="text-xs text-blue-900"
+      :class="inSidebar ? 'px-2.5 py-2' : 'px-3.5 py-2'"
+    >
+      <div class="flex items-start justify-between gap-2">
+        <div class="flex min-w-0 flex-1 items-start gap-2">
           <span class="shrink-0">{{ isRequired ? '📋' : '💬' }}</span>
-          <span v-if="isRequired && questions.length === 1" class="min-w-0 truncate">
+          <span
+            v-if="isRequired && questions.length === 1"
+            class="min-w-0 flex-1"
+            :class="inSidebar ? 'break-words leading-relaxed' : 'truncate'"
+          >
             已确认选择：{{ formatSavedAnswer(questions[0].id) }}
           </span>
-          <span v-else-if="isRequired" class="min-w-0 truncate">
+          <span
+            v-else-if="isRequired"
+            class="min-w-0 flex-1"
+            :class="inSidebar ? 'break-words leading-relaxed' : 'truncate'"
+          >
             已完成 {{ questions.length }} 项选择确认
           </span>
-          <span v-else class="min-w-0 truncate">已补充 {{ questions.length }} 项需求细节</span>
+          <span
+            v-else
+            class="min-w-0 flex-1"
+            :class="inSidebar ? 'break-words leading-relaxed' : 'truncate'"
+          >
+            已补充 {{ questions.length }} 项需求细节
+          </span>
         </div>
         <button
           type="button"
@@ -280,7 +315,7 @@
           {{ expanded ? '收起详情 ▴' : '展开查看 ▾' }}
         </button>
       </div>
-      <div v-if="expanded" class="mt-2 space-y-1 rounded-lg bg-white/80 p-2.5 text-gray-700">
+      <div v-if="expanded" class="mt-2 space-y-1 rounded-lg bg-white/80 p-2 text-gray-700">
         <div v-for="(q, idx) in questions" :key="q.id || idx" class="flex items-start gap-2">
           <span class="shrink-0 font-medium text-gray-500">Q{{ idx + 1 }}:</span>
           <span class="min-w-0 flex-1 break-words">{{ formatSavedAnswer(q.id) }}</span>
@@ -288,14 +323,19 @@
       </div>
     </div>
 
-    <!-- 3. 跳过 / 软超时 / 过期 / 失效 -->
-    <div v-else class="flex items-center gap-2 px-3.5 py-2 text-xs text-gray-500">
-      <span>{{ isExpired ? '⌛' : isSuperseded ? '⏹️' : '⏭️' }}</span>
-      <span v-if="isExpired">该选择确认已过期，如需继续请重新发起</span>
-      <span v-else-if="isSuperseded">该选择确认已被新对话取代</span>
-      <span v-else-if="card.status === 'TIMED_OUT_SOFT'">问答等待超时（60s），已自动跳过并由 AI 按默认假设继续</span>
-      <span v-else-if="card.status === 'SKIPPED'">已跳过需求补充，AI 将按默认假设继续</span>
-      <span v-else>该需求澄清提问已结束（{{ card.status }}）</span>
+    <!-- 3. 跳过 / 终止 / 软超时 / 过期 / 失效 -->
+    <div
+      v-else
+      class="flex items-start gap-2 text-xs text-gray-500"
+      :class="inSidebar ? 'px-2.5 py-2 leading-relaxed' : 'px-3.5 py-2'"
+    >
+      <span class="shrink-0">{{ isExpired ? '⌛' : (isSuperseded || card.status === 'ABORTED') ? '⏹️' : '⏭️' }}</span>
+      <span v-if="isExpired" class="min-w-0 flex-1 break-words">该选择确认已过期，如需继续请重新发起</span>
+      <span v-else-if="isSuperseded" class="min-w-0 flex-1 break-words">该选择确认已被新对话或停止操作取代</span>
+      <span v-else-if="card.status === 'ABORTED'" class="min-w-0 flex-1 break-words">已取消本次确认（任务已终止）</span>
+      <span v-else-if="card.status === 'TIMED_OUT_SOFT'" class="min-w-0 flex-1 break-words">问答等待超时（60s），已自动跳过并由 AI 按默认假设继续</span>
+      <span v-else-if="card.status === 'SKIPPED'" class="min-w-0 flex-1 break-words">已跳过需求补充，AI 将按默认假设继续</span>
+      <span v-else class="min-w-0 flex-1 break-words">该需求澄清提问已结束（{{ card.status }}）</span>
     </div>
   </div>
 </template>
@@ -304,10 +344,12 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { decideHitlDecision } from '@/api/hitl'
+import { renderReportMarkdown } from '@/utils/reportMarkdown'
 
 const props = defineProps({
   card: { type: Object, required: true },
-  highlighted: { type: Boolean, default: false }
+  highlighted: { type: Boolean, default: false },
+  inSidebar: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['decided', 'expired'])
@@ -328,6 +370,8 @@ const textAnswers = reactive({})
 
 const isRequired = computed(() => Boolean(props.card?.rawPayload?.required))
 const contextHint = computed(() => String(props.card?.rawPayload?.contextHint || '').trim())
+const contextMd = computed(() => String(props.card?.rawPayload?.contextMarkdown || '').trim())
+const contextMdHtml = computed(() => renderReportMarkdown(contextMd.value || ''))
 const footerTip = computed(() => String(props.card?.rawPayload?.footerTip || '').trim())
 const hasExpiryTracking = computed(() => props.card?.remainingSeconds != null)
 
@@ -368,6 +412,22 @@ function resetLocalState() {
   Object.keys(multiMap).forEach((k) => delete multiMap[k])
   Object.keys(customInputs).forEach((k) => delete customInputs[k])
   Object.keys(textAnswers).forEach((k) => delete textAnswers[k])
+  for (const q of questions.value) {
+    if (!q || !q.id || q.defaultValue == null) continue
+    if (q.type === 'text') {
+      const val = String(q.defaultValue).trim()
+      if (val) textAnswers[q.id] = val
+    } else if (q.type === 'single') {
+      const val = String(q.defaultValue).trim()
+      if (val && (q.options || []).includes(val)) {
+        singleMap[q.id] = val
+      }
+    } else if (q.type === 'multiple' && Array.isArray(q.defaultValue)) {
+      const opts = q.options || []
+      const matched = q.defaultValue.map((x) => String(x).trim()).filter((x) => opts.includes(x))
+      if (matched.length) multiMap[q.id] = matched
+    }
+  }
   softWaitSec.value = Math.min(60, Math.max(0, Number(props.card?.remainingSeconds ?? 60)))
   remainSec.value = Math.max(0, Number(props.card?.remainingSeconds ?? 0))
 }
@@ -576,6 +636,11 @@ async function submitAnswers() {
 async function submitSkip() {
   if (isRequired.value) return
   await sendDecide('SKIP_QUESTION', null)
+}
+
+async function submitAbort() {
+  if (!isRequired.value) return
+  await sendDecide('ABORTED', null)
 }
 
 async function sendDecide(option, answerJson) {

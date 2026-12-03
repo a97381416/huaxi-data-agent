@@ -6,8 +6,9 @@
   >
     <!-- 顶部主行：状态点 + 专员图标/名 + 状态/耗时/步数徽标 + 查看详情 -->
     <div class="sub-card-head">
-      <span class="sub-status-indicator" :class="`dot-${outcome.state}`" aria-hidden="true">
-        <el-icon v-if="outcome.state === 'running'" :size="13" class="is-loading"><Loading /></el-icon>
+      <span class="sub-status-indicator" :class="isHitlPaused ? 'dot-paused' : `dot-${outcome.state}`" aria-hidden="true">
+        <el-icon v-if="isHitlPaused" :size="13"><VideoPause /></el-icon>
+        <el-icon v-else-if="outcome.state === 'running'" :size="13" class="is-loading"><Loading /></el-icon>
         <el-icon v-else-if="outcome.state === 'completed'" :size="13"><CircleCheckFilled /></el-icon>
         <el-icon v-else-if="outcome.state === 'timeout'" :size="13"><WarningFilled /></el-icon>
         <el-icon v-else-if="outcome.state === 'failed'" :size="13"><CircleCloseFilled /></el-icon>
@@ -17,7 +18,7 @@
       <span class="sub-role-badge">{{ roleTag }}</span>
       <span class="sub-role-name">{{ displayName }}</span>
 
-      <span class="sub-meta-pill" :class="`pill-${outcome.state}`">
+      <span class="sub-meta-pill" :class="isHitlPaused ? 'pill-paused' : `pill-${outcome.state}`">
         <span>{{ stateLabel }}</span>
         <template v-if="durationText">
           <span class="meta-sep">·</span>
@@ -49,9 +50,18 @@
       <span class="sub-task-text">{{ taskPreview }}</span>
     </div>
 
-    <!-- 底部动态行：运行中显示最新执行动作；终态显示一句话结论/错误原因 -->
+    <!-- 底部动态行：运行中显示最新执行动作；HITL 等待时提示；终态显示一句话结论/错误原因 -->
     <div class="sub-card-foot">
-      <template v-if="outcome.state === 'running'">
+      <template v-if="isHitlPaused">
+        <span class="sub-live-arrow">↳</span>
+        <el-icon :size="11" class="shrink-0 text-slate-500"><VideoPause /></el-icon>
+        <span class="text-slate-600">已在卡片中发起交互确认，等待您操作后继续…</span>
+        <span v-if="stats.totalTools > 0" class="sub-foot-stat">
+          已查阅 {{ stats.readCount }} 项 · 已执行 {{ stats.execCount }} 步
+        </span>
+      </template>
+
+      <template v-else-if="outcome.state === 'running'">
         <span class="sub-live-arrow">↳</span>
         <template v-if="stats.runningTool">
           <el-icon :size="11" class="is-loading shrink-0 text-blue-500"><Loading /></el-icon>
@@ -85,15 +95,32 @@
         <span class="sub-summary-text">{{ outcome.summary }}</span>
       </template>
     </div>
+
+    <!-- HITL 挂起态：把子专员发起交互前输出的最后一段正文（待审全景表等）透出到主对话流，
+         消除"信息在抽屉里、决策卡在底栏"的盲审断层（默认展开，可收起） -->
+    <div v-if="isHitlPaused && hitlContextText" class="sub-card-context">
+      <button type="button" class="sub-ctx-toggle" @click.stop="ctxExpanded = !ctxExpanded">
+        <el-icon :size="11" class="transition-transform" :class="ctxExpanded ? 'rotate-180' : ''"><ArrowDown /></el-icon>
+        <span>专员审阅摘要（弹卡前输出）</span>
+        <span class="sub-ctx-hint">{{ ctxExpanded ? '收起' : '展开' }}</span>
+      </button>
+      <div
+        v-show="ctxExpanded"
+        class="sub-ctx-body report-md thin-scroll"
+        @click.stop
+        v-html="hitlContextHtml"
+      ></div>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
-  ArrowRight, CircleCheckFilled, CircleCloseFilled, Loading, VideoPause, WarningFilled
+  ArrowDown, ArrowRight, CircleCheckFilled, CircleCloseFilled, Loading, VideoPause, WarningFilled
 } from '@element-plus/icons-vue'
 import {
+  activeElapsedMs,
   detectSubAgentOutcome,
   extractSubTaskPrompt,
   formatSubDuration,
@@ -101,6 +128,7 @@ import {
   subAgentRoleTag,
   subStepStats
 } from '@/utils/agentNames'
+import { renderReportMarkdown } from '@/utils/reportMarkdown'
 
 const props = defineProps({
   step: { type: Object, required: true },
@@ -123,18 +151,38 @@ const taskPreview = computed(() => {
   return s.length > 90 ? `${s.slice(0, 90)}…` : s
 })
 
-const stateLabel = computed(() => ({
-  running: '运行中',
-  completed: '已完成',
-  timeout: '已超时',
-  failed: '执行失败',
-  interrupted: '已中断'
-}[outcome.value.state] || '执行中'))
+const isHitlPaused = computed(() => outcome.value.state === 'running' && props.step?.hitlPausedAt != null)
+
+// HITL 挂起透传：子专员发起交互卡前输出的最后一段非空正文（待审条目表/任务确认表等）
+const hitlContextText = computed(() => {
+  if (!isHitlPaused.value) return ''
+  const steps = props.step?.subSteps || []
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const s = steps[i]
+    if (s?.type === 'text' && String(s.content || '').trim()) return String(s.content)
+  }
+  return ''
+})
+const hitlContextHtml = computed(() => renderReportMarkdown(hitlContextText.value || ''))
+const ctxExpanded = ref(true)
+// 每次进入新的挂起态默认展开
+watch(() => props.step?.hitlPausedAt, () => { ctxExpanded.value = true })
+
+const stateLabel = computed(() => {
+  if (isHitlPaused.value) return '等待操作'
+  return ({
+    running: '运行中',
+    completed: '已完成',
+    timeout: '已超时',
+    failed: '执行失败',
+    interrupted: '已中断'
+  })[outcome.value.state] || '执行中'
+})
 
 const durationText = computed(() => {
   if (outcome.value.state === 'running') {
-    if (!props.step?.startAt) return ''
-    return formatSubDuration(Math.max(0, props.nowTick - props.step.startAt))
+    const activeMs = activeElapsedMs(props.step, props.nowTick)
+    return activeMs != null ? formatSubDuration(activeMs) : ''
   }
   return formatSubDuration(props.step?.durationMs)
 })
@@ -210,6 +258,7 @@ const summaryPrefix = computed(() => ({
   flex-shrink: 0;
 }
 .dot-running { color: #2563eb; }
+.dot-paused { color: #64748b; }
 .dot-completed { color: #10b981; }
 .dot-timeout { color: #d97706; }
 .dot-failed { color: #ef4444; }
@@ -247,6 +296,7 @@ const summaryPrefix = computed(() => ({
   color: #4b5563;
 }
 .pill-running { border-color: #bfdbfe; color: #1d4ed8; background: #ffffff; }
+.pill-paused { border-color: #cbd5e1; color: #475569; background: #f8fafc; }
 .pill-completed { border-color: #d1fae5; color: #047857; background: #ecfdf5; }
 .pill-timeout { border-color: #fde68a; color: #b45309; background: #fef3c7; }
 .pill-failed { border-color: #fecaca; color: #b91c1c; background: #fee2e2; }
@@ -340,4 +390,42 @@ const summaryPrefix = computed(() => ({
 }
 .state-timeout .sub-summary-text { color: #b45309; }
 .state-failed .sub-summary-text { color: #b91c1c; }
+
+/* HITL 挂起态审阅摘要区 */
+.sub-card-context {
+  margin-top: 6px;
+  border-radius: 8px;
+  border: 1px solid #dbeafe;
+  background: #f8fbff;
+  overflow: hidden;
+}
+.sub-ctx-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 5px 9px;
+  border: none;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 600;
+  color: #1d4ed8;
+  cursor: pointer;
+  text-align: left;
+}
+.sub-ctx-toggle:hover { background: #eff6ff; }
+.sub-ctx-hint {
+  margin-left: auto;
+  font-weight: 400;
+  color: #93c5fd;
+}
+.sub-ctx-body {
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px 10px 8px;
+  border-top: 1px dashed #bfdbfe;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #374151;
+}
 </style>

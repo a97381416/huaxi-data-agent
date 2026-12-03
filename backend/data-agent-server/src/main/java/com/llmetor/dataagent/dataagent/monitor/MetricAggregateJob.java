@@ -163,7 +163,8 @@ public class MetricAggregateJob {
                     Long.class, start, end);
             if (hitlTotal != null && hitlTotal > 0) {
                 rows.add(metricRow(bucket, "hitl_total", hitlTotal));
-                for (String t : List.of("PERMISSION", "QUESTION", "VERIFY_OUTCOME", "PLAN_CONFIRM")) {
+                for (String t : List.of("PERMISSION", "QUESTION", "VERIFY_OUTCOME", "PLAN_CONFIRM",
+                        "FILL_LOCATOR", "FILL_NODE", "FILL_FORM")) {
                     Long cnt = jdbc.queryForObject(
                             "SELECT COUNT(*) FROM agentx_decision WHERE type = ? AND created_at >= ? AND created_at < ?",
                             Long.class, t, start, end);

@@ -54,7 +54,7 @@ public class SubAgentTool implements ToolCallback {
               "properties": {
                 "task": {
                   "type": "string",
-                  "description": "委派给子助手的具体任务说明（请自包含，原样带齐项目名、阶段、单号、筛选条件及用户上传文件或确认令牌等信息）"
+                  "description": "委派给子助手的任务：忠实转述用户原话，并原样带上用户明确给出的项目名、阶段、单号、筛选条件及上传文件或确认令牌；严禁添加用户未提的范围、维度、状态分类或输出格式要求，宁短勿长"
                 }
               },
               "required": ["task"]
@@ -202,10 +202,12 @@ public class SubAgentTool implements ToolCallback {
         CountDownLatch latch = new CountDownLatch(1);
         StringBuilder roundText = new StringBuilder();
         StringBuilder allText = new StringBuilder();
+        AtomicReference<String> lastNonEmptyRoundText = new AtomicReference<>("");
         AtomicReference<AgentStreamEvent.Type> terminalType = new AtomicReference<>();
         AtomicReference<String> terminalPauseReason = new AtomicReference<>();
         AtomicReference<String> terminalDecisionId = new AtomicReference<>();
         AtomicReference<Throwable> errorRef = new AtomicReference<>();
+        AtomicReference<String> streamErrorRef = new AtomicReference<>();
 
         Disposable disposable = subFlux.subscribe(
                 ev -> {
@@ -226,11 +228,22 @@ public class SubAgentTool implements ToolCallback {
                     if (stepEmitter != null) {
                         stepEmitter.accept(ev.withSource(agentCode, parentToolCallId));
                     }
-                    if (type == AgentStreamEvent.Type.TEXT && ev.getContent() != null) {
+                    if (type == AgentStreamEvent.Type.ERROR) {
+                        streamErrorRef.set(formatStreamError(ev));
+                    } else if (type == AgentStreamEvent.Type.TEXT && ev.getContent() != null) {
+                        if (!ev.getContent().isEmpty()) {
+                            streamErrorRef.set(null);
+                        }
                         roundText.append(ev.getContent());
                         allText.append(ev.getContent());
                     } else if (type == AgentStreamEvent.Type.TOOL_END) {
+                        streamErrorRef.set(null);
                         // 进入工具回灌后的下一轮前清空临时段，优先保留子 Agent 最后一轮的总结文本
+                        // 兜底：清空前记住最长的非空正文，避免 TodoWrite 等同轮工具把整篇报告清掉
+                        String cur = roundText.toString();
+                        if (cur.trim().length() > lastNonEmptyRoundText.get().length()) {
+                            lastNonEmptyRoundText.set(cur.trim());
+                        }
                         roundText.setLength(0);
                     }
                 },
@@ -252,14 +265,13 @@ public class SubAgentTool implements ToolCallback {
                 } finally {
                     disposable.dispose();
                 }
-                return "{\"error\":\"子助手执行超时（超过 " + timeoutMs + "ms），已自动终止子任务\",\"agentCode\":\""
-                        + agentCode + "\",\"timeout\":true}";
+                return buildErrorJson("子助手执行超时（超过 " + timeoutMs + "ms），已自动终止子任务", true);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             disposable.dispose();
             subAgent.stopStream(subConvId);
-            return "{\"error\":\"子助手等待被中断\",\"agentCode\":\"" + agentCode + "\"}";
+            return buildErrorJson("子助手等待被中断", false);
         } finally {
             if (!disposable.isDisposed()) {
                 disposable.dispose();
@@ -275,15 +287,49 @@ public class SubAgentTool implements ToolCallback {
         }
         if (errorRef.get() != null) {
             String msg = errorRef.get().getMessage();
-            return "{\"error\":\"子助手执行异常：" + (msg == null ? "未知错误" : msg.replace("\"", "'"))
-                    + "\",\"agentCode\":\"" + agentCode + "\"}";
+            return buildErrorJson("子助手执行异常：" + (msg == null ? "未知错误" : msg), false);
+        }
+        if (streamErrorRef.get() != null) {
+            // 子 Agent 在重试耗尽后以 errorTerminal(ERROR + COMPLETE) 结束时，严禁伪装成正常完成诱发主路由重复重试
+            return buildErrorJson("子助手执行失败：" + streamErrorRef.get(), false);
         }
 
         String finalAnswer = roundText.toString().trim();
+        String bigRound = lastNonEmptyRoundText.get();
+        // 最终轮正文显著短于此前某轮正文（典型：长报告被后续收尾句覆盖）时，合并回传，避免上游误判截断而重跑
+        if (!bigRound.isEmpty() && !bigRound.equals(finalAnswer) && bigRound.length() > finalAnswer.length() * 3) {
+            finalAnswer = finalAnswer.isEmpty() ? bigRound : bigRound + "\n\n" + finalAnswer;
+        }
         if (finalAnswer.isEmpty()) {
             finalAnswer = allText.toString().trim();
         }
         return finalAnswer.isEmpty() ? "子助手已完成任务（无附加文本输出）。" : finalAnswer;
+    }
+
+    private static String formatStreamError(AgentStreamEvent ev) {
+        String msg = ev.getMessage();
+        String detail = ev.getDetail();
+        if (msg != null && !msg.isBlank() && detail != null && !detail.isBlank()) {
+            return msg + "（" + detail + "）";
+        }
+        if (msg != null && !msg.isBlank()) {
+            return msg;
+        }
+        return (detail != null && !detail.isBlank()) ? detail : "未知错误";
+    }
+
+    private String buildErrorJson(String errorMessage, boolean timeout) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("error", errorMessage);
+        payload.put("agentCode", agentCode);
+        if (timeout) {
+            payload.put("timeout", true);
+        }
+        try {
+            return mapper.writeValueAsString(payload);
+        } catch (Exception e) {
+            return "{\"error\":\"子助手执行异常\",\"agentCode\":\"" + agentCode + "\"}";
+        }
     }
 
     private String extractTask(String toolInput) {

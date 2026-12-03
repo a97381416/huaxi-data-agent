@@ -69,20 +69,27 @@ public class DataAgentToolsConfig {
             com.llmetor.dataagent.dataagent.action.fill.ListReviewOptionsTool listReviewOptionsTool,
             com.llmetor.dataagent.dataagent.action.fill.FillFileEntryTool fillFileEntryTool,
             com.llmetor.dataagent.dataagent.action.fill.SubmitLedgerForReviewTool submitLedgerForReviewTool,
+            com.llmetor.dataagent.dataagent.action.fill.OpenFillLocatorTool openFillLocatorTool,
+            com.llmetor.dataagent.dataagent.action.fill.OpenFillFormTool openFillFormTool,
+            com.llmetor.dataagent.dataagent.action.fill.PrefillFillFormTool prefillFillFormTool,
             com.llmetor.dataagent.dataagent.action.review.ListReviewTasksTool listReviewTasksTool,
             com.llmetor.dataagent.dataagent.action.review.GetReviewDetailTool getReviewDetailTool,
             com.llmetor.dataagent.dataagent.action.review.ListCoauditOptionsTool listCoauditOptionsTool,
             com.llmetor.dataagent.dataagent.action.review.ApproveTaskTool approveTaskTool,
             com.llmetor.dataagent.dataagent.action.review.RejectTaskTool rejectTaskTool,
-            com.llmetor.dataagent.dataagent.action.review.PartialApproveLedgerTool partialApproveLedgerTool) {
+            com.llmetor.dataagent.dataagent.action.review.PartialApproveLedgerTool partialApproveLedgerTool,
+            com.llmetor.dataagent.dataagent.action.review.OpenReviewWorkbenchTool openReviewWorkbenchTool,
+            com.llmetor.dataagent.dataagent.action.review.PrefillReviewWorkbenchTool prefillReviewWorkbenchTool) {
         return new DeferredToolCandidates(List.copyOf(Arrays.asList(ToolCallbacks.from(
                 listTablesTool, describeTablesTool, validateSqlTool,
                 executeSqlTool, calculateTool, timeTool, myPermissionsTool,
                 listMyTasksTool, getTaskDetailTool, stageDraftTool, resubmitLedgerTool, cancelConfirmTool,
                 listMyProjectsTool, listPhaseTreeTool, listFillNodesTool, listMyDraftsTool,
                 listReviewOptionsTool, fillFileEntryTool, submitLedgerForReviewTool,
+                openFillLocatorTool, openFillFormTool, prefillFillFormTool,
                 listReviewTasksTool, getReviewDetailTool, listCoauditOptionsTool,
-                approveTaskTool, rejectTaskTool, partialApproveLedgerTool))));
+                approveTaskTool, rejectTaskTool, partialApproveLedgerTool,
+                openReviewWorkbenchTool, prefillReviewWorkbenchTool))));
     }
 
     /**
@@ -123,12 +130,17 @@ public class DataAgentToolsConfig {
             com.llmetor.dataagent.dataagent.action.fill.ListReviewOptionsTool listReviewOptionsTool,
             com.llmetor.dataagent.dataagent.action.fill.FillFileEntryTool fillFileEntryTool,
             com.llmetor.dataagent.dataagent.action.fill.SubmitLedgerForReviewTool submitLedgerForReviewTool,
+            com.llmetor.dataagent.dataagent.action.fill.OpenFillLocatorTool openFillLocatorTool,
+            com.llmetor.dataagent.dataagent.action.fill.OpenFillFormTool openFillFormTool,
+            com.llmetor.dataagent.dataagent.action.fill.PrefillFillFormTool prefillFillFormTool,
             com.llmetor.dataagent.dataagent.action.review.ListReviewTasksTool listReviewTasksTool,
             com.llmetor.dataagent.dataagent.action.review.GetReviewDetailTool getReviewDetailTool,
             com.llmetor.dataagent.dataagent.action.review.ListCoauditOptionsTool listCoauditOptionsTool,
             com.llmetor.dataagent.dataagent.action.review.ApproveTaskTool approveTaskTool,
             com.llmetor.dataagent.dataagent.action.review.RejectTaskTool rejectTaskTool,
-            com.llmetor.dataagent.dataagent.action.review.PartialApproveLedgerTool partialApproveLedgerTool) {
+            com.llmetor.dataagent.dataagent.action.review.PartialApproveLedgerTool partialApproveLedgerTool,
+            com.llmetor.dataagent.dataagent.action.review.OpenReviewWorkbenchTool openReviewWorkbenchTool,
+            com.llmetor.dataagent.dataagent.action.review.PrefillReviewWorkbenchTool prefillReviewWorkbenchTool) {
 
         ToolCallback lookupGlossary = LookupGlossaryTool.builder().terms(glossaryCatalog.listAll()).build();
         ToolCallback todoWrite = TodoWriteTool.create();
@@ -147,7 +159,8 @@ public class DataAgentToolsConfig {
 
         List<ToolCallback> declarantFill = new ArrayList<>(Arrays.asList(ToolCallbacks.from(
                 listMyProjectsTool, listPhaseTreeTool, listFillNodesTool, listMyDraftsTool,
-                listReviewOptionsTool, fillFileEntryTool, submitLedgerForReviewTool)));
+                listReviewOptionsTool, fillFileEntryTool, submitLedgerForReviewTool,
+                openFillLocatorTool, openFillFormTool, prefillFillFormTool)));
         declarantFill.add(cancelConfirm);
         declarantFill.add(todoWrite);
         declarantFill.add(askUserQuestion);
@@ -155,7 +168,8 @@ public class DataAgentToolsConfig {
 
         List<ToolCallback> reviewerWorkflow = new ArrayList<>(Arrays.asList(ToolCallbacks.from(
                 listReviewTasksTool, getReviewDetailTool, listCoauditOptionsTool,
-                approveTaskTool, rejectTaskTool, partialApproveLedgerTool)));
+                approveTaskTool, rejectTaskTool, partialApproveLedgerTool,
+                openReviewWorkbenchTool, prefillReviewWorkbenchTool)));
         reviewerWorkflow.add(cancelConfirm);
         reviewerWorkflow.add(todoWrite);
         reviewerWorkflow.add(askUserQuestion);

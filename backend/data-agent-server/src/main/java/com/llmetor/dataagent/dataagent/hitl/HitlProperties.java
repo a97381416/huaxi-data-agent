@@ -21,8 +21,11 @@ public class HitlProperties {
     /** 业务决策单默认有效期（分钟），默认 30 分钟 */
     private int defaultTtlMinutes = 30;
 
-    /** 二期 HITL：快路径在线原地等待超时（秒），默认 60 秒；超时自动降级为慢路径 Park & Resume */
-    private int inlineAwaitSeconds = 60;
+    /** HITL 必选/阻塞卡在线原地等待超时（秒），默认 1800 秒（与 30 分钟有效期对齐，取消短期 60s 挂起窗口） */
+    private int inlineAwaitSeconds = 1800;
+
+    /** 三期 HITL：可选轻量澄清卡（required=false）软超时（秒），默认 60 秒；超时自动按默认假设跳过不阻断会话 */
+    private int softAwaitSeconds = 60;
 
     /** 会话级同类授权最大自动放行次数上限，默认 20 次 */
     private int grantMaxUses = 20;

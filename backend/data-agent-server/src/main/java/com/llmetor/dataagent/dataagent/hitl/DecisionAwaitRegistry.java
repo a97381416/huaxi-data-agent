@@ -73,7 +73,12 @@ public class DecisionAwaitRegistry implements SmartLifecycle {
         }
 
         public static AwaitResult answered(String answerJson) {
-            return new AwaitResult(AwaitState.ANSWERED, OPTION_SUBMIT_ANSWERS, null, null, answerJson);
+            return answered(OPTION_SUBMIT_ANSWERS, answerJson);
+        }
+
+        public static AwaitResult answered(String option, String answerJson) {
+            return new AwaitResult(AwaitState.ANSWERED,
+                    option != null ? option : OPTION_SUBMIT_ANSWERS, null, null, answerJson);
         }
 
         public static AwaitResult skipped() {
@@ -188,7 +193,7 @@ public class DecisionAwaitRegistry implements SmartLifecycle {
                         AwaitResult.approved(e.decisionOption(), e.grantId());
                 case STATUS_REJECTED ->
                         AwaitResult.rejected(e.decisionOption(), e.userWords());
-                case STATUS_ANSWERED -> AwaitResult.answered(e.answerJson());
+                case STATUS_ANSWERED -> AwaitResult.answered(e.decisionOption(), e.answerJson());
                 case STATUS_SKIPPED, STATUS_TIMED_OUT_SOFT -> AwaitResult.skipped();
                 case STATUS_CONFIRMED_SUCCEEDED -> AwaitResult.confirmedSucceeded();
                 case STATUS_CONFIRMED_NOT_APPLIED -> AwaitResult.confirmedNotApplied();

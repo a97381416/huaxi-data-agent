@@ -102,10 +102,11 @@ const filterTabs = [
   { value: 'PERMISSION', label: '授权' },
   { value: 'VERIFY_OUTCOME', label: '核对' },
   { value: 'QUESTION', label: '提问' },
-  { value: 'PLAN_CONFIRM', label: '计划' }
+  { value: 'PLAN_CONFIRM', label: '计划' },
+  { value: 'REVIEW_WORKBENCH', label: '审核' }
 ]
 
-const URGENCY_ORDER = { VERIFY_OUTCOME: 1, PERMISSION: 2, PLAN_CONFIRM: 3, QUESTION: 4 }
+const URGENCY_ORDER = { VERIFY_OUTCOME: 1, PERMISSION: 2, PLAN_CONFIRM: 3, QUESTION: 4, REVIEW_WORKBENCH: 5 }
 
 const filteredList = computed(() => {
   const list = filterType.value === 'ALL'
@@ -118,33 +119,43 @@ function typeText(type) {
   if (type === 'VERIFY_OUTCOME') return '核对'
   if (type === 'QUESTION') return '提问'
   if (type === 'PLAN_CONFIRM') return '计划'
+  if (type === 'FILL_LOCATOR' || type === 'FILL_NODE' || type === 'FILL_FORM') return '填报'
+  if (type === 'REVIEW_WORKBENCH') return '审核'
   return '授权'
 }
 
 function cardBoxClass(type) {
   if (type === 'VERIFY_OUTCOME') return 'border-orange-200 bg-orange-50/40 hover:border-orange-300'
-  if (type === 'QUESTION') return 'border-blue-200 bg-blue-50/40 hover:border-blue-300'
+  if (type === 'QUESTION' || type === 'FILL_LOCATOR' || type === 'FILL_NODE' || type === 'FILL_FORM' || type === 'REVIEW_WORKBENCH') {
+    return 'border-blue-200 bg-blue-50/40 hover:border-blue-300'
+  }
   if (type === 'PLAN_CONFIRM') return 'border-indigo-200 bg-indigo-50/40 hover:border-indigo-300'
   return 'border-amber-200 bg-amber-50/40 hover:border-amber-300'
 }
 
 function cardTitleClass(type) {
   if (type === 'VERIFY_OUTCOME') return 'text-orange-900'
-  if (type === 'QUESTION') return 'text-blue-900'
+  if (type === 'QUESTION' || type === 'FILL_LOCATOR' || type === 'FILL_NODE' || type === 'FILL_FORM' || type === 'REVIEW_WORKBENCH') {
+    return 'text-blue-900'
+  }
   if (type === 'PLAN_CONFIRM') return 'text-indigo-900'
   return 'text-amber-900'
 }
 
 function badgeClass(type) {
   if (type === 'VERIFY_OUTCOME') return 'bg-orange-100 text-orange-700'
-  if (type === 'QUESTION') return 'bg-blue-100 text-blue-700'
+  if (type === 'QUESTION' || type === 'FILL_LOCATOR' || type === 'FILL_NODE' || type === 'FILL_FORM' || type === 'REVIEW_WORKBENCH') {
+    return 'bg-blue-100 text-blue-700'
+  }
   if (type === 'PLAN_CONFIRM') return 'bg-indigo-100 text-indigo-700'
   return 'bg-amber-100 text-amber-700'
 }
 
 function remainClass(type) {
   if (type === 'VERIFY_OUTCOME') return 'text-orange-700'
-  if (type === 'QUESTION') return 'text-blue-700'
+  if (type === 'QUESTION' || type === 'FILL_LOCATOR' || type === 'FILL_NODE' || type === 'FILL_FORM' || type === 'REVIEW_WORKBENCH') {
+    return 'text-blue-700'
+  }
   if (type === 'PLAN_CONFIRM') return 'text-indigo-700'
   return 'text-amber-700'
 }

@@ -49,7 +49,8 @@
         </span>
         <template #dropdown>
           <el-dropdown-menu class="user-menu">
-            <el-dropdown-item command="logout" class="user-menu-item">退出登录</el-dropdown-item>
+            <el-dropdown-item command="memory" class="user-menu-item">我的记忆</el-dropdown-item>
+            <el-dropdown-item command="logout" divided class="user-menu-item">退出登录</el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
@@ -94,6 +95,7 @@ const navTabs = computed(() => {
     tabs.push({ path: '/skills', label: '技能管理' })
     tabs.push({ path: '/mcp', label: 'MCP 服务' })
     tabs.push({ path: '/models', label: '模型管理' })
+    tabs.push({ path: '/memory', label: '记忆中心' })
     // tabs.push({ path: '/eval', label: '评测报告' })
     tabs.push({ path: '/monitor', label: '监控中心' })
   }
@@ -109,7 +111,7 @@ function isTabActive(path) {
 /** 全出血页面（去外边距铺满）：对话工作台 + 管理页表格 + 监控中心（全高页，滚动发生在页内） */
 const isFlushRoute = computed(
   () =>
-    ['/chat', '/mcp', '/skills', '/models', '/test/multi-agent-ui'].includes(route.path) ||
+    ['/chat', '/mcp', '/skills', '/models', '/memory', '/test/multi-agent-ui'].includes(route.path) ||
     route.path.startsWith('/monitor')
 )
 
@@ -126,6 +128,10 @@ onMounted(async () => {
 })
 
 async function onCommand(cmd) {
+  if (cmd === 'memory') {
+    router.push('/memory')
+    return
+  }
   if (cmd === 'logout') {
     try {
       await logout()

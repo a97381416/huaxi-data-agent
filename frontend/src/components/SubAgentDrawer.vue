@@ -177,7 +177,11 @@
     <!-- 底部实时状态栏（对标参考图 4 底部） -->
     <div v-if="activeStep" class="drawer-footer">
       <div class="footer-left">
-        <template v-if="outcome.state === 'running'">
+        <template v-if="isHitlPaused">
+          <el-icon :size="13" class="text-slate-500"><VideoPause /></el-icon>
+          <span class="truncate">等待交互卡片操作中…</span>
+        </template>
+        <template v-else-if="outcome.state === 'running'">
           <el-icon :size="13" class="is-loading text-blue-500"><Loading /></el-icon>
           <span class="truncate">
             {{ stats.runningTool ? `正在执行 ${toolLabelFn(stats.runningTool.toolName)}` : '正在思考与规划…' }}
@@ -201,7 +205,8 @@
         </template>
       </div>
       <div class="footer-right font-mono">
-        <template v-if="outcome.state === 'running'">工作中 {{ footerDuration }}</template>
+        <template v-if="isHitlPaused">已暂停 {{ footerDuration }}</template>
+        <template v-else-if="outcome.state === 'running'">工作中 {{ footerDuration }}</template>
         <template v-else-if="footerDuration">耗时 {{ footerDuration }}</template>
       </div>
     </div>
@@ -214,6 +219,7 @@ import {
   ArrowDown, CircleCheckFilled, CircleCloseFilled, Close, FullScreen, Loading, VideoPause, WarningFilled
 } from '@element-plus/icons-vue'
 import {
+  activeElapsedMs,
   detectSubAgentOutcome,
   extractSubTaskPrompt,
   formatSubDuration,
@@ -264,14 +270,17 @@ const tabs = computed(() => {
     seen[base] = (seen[base] || 0) + 1
     const label = counts[base] > 1 ? `${base} #${seen[base]}` : base
     const out = detectSubAgentOutcome(it.step)
-    const stateLabel = {
-      running: '运行中',
-      completed: '已完成',
-      timeout: '已超时',
-      failed: '执行失败',
-      interrupted: '已中断'
-    }[out.state] || '执行中'
-    return { key: it.key, label, state: out.state, stateLabel, step: it.step }
+    const paused = out.state === 'running' && it.step?.hitlPausedAt != null
+    const stateLabel = paused
+      ? '等待操作'
+      : ({
+          running: '运行中',
+          completed: '已完成',
+          timeout: '已超时',
+          failed: '执行失败',
+          interrupted: '已中断'
+        }[out.state] || '执行中')
+    return { key: it.key, label, state: paused ? 'interrupted' : out.state, stateLabel, step: it.step }
   })
 })
 
@@ -283,6 +292,7 @@ const activeStep = computed(() => activeEntry.value?.step || null)
 const subSteps = computed(() => activeStep.value?.subSteps || [])
 const stats = computed(() => subStepStats(subSteps.value))
 const outcome = computed(() => detectSubAgentOutcome(activeStep.value))
+const isHitlPaused = computed(() => outcome.value.state === 'running' && activeStep.value?.hitlPausedAt != null)
 const taskPrompt = computed(() => extractSubTaskPrompt(activeStep.value?.arguments))
 const roleTag = computed(() => subAgentRoleTag(activeStep.value))
 const activeModelName = computed(() => activeStep.value?.modelName || props.modelName || '默认模型')
@@ -290,8 +300,8 @@ const activeModelName = computed(() => activeStep.value?.modelName || props.mode
 const footerDuration = computed(() => {
   if (!activeStep.value) return ''
   if (outcome.value.state === 'running') {
-    if (!activeStep.value.startAt) return ''
-    return formatSubDuration(Math.max(0, props.nowTick - activeStep.value.startAt))
+    const activeMs = activeElapsedMs(activeStep.value, props.nowTick)
+    return activeMs != null ? formatSubDuration(activeMs) : ''
   }
   return formatSubDuration(activeStep.value.durationMs)
 })

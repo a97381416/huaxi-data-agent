@@ -18,6 +18,12 @@ public final class DecisionModels {
     public static final String TYPE_QUESTION = "QUESTION";
     public static final String TYPE_VERIFY_OUTCOME = "VERIFY_OUTCOME";
     public static final String TYPE_PLAN_CONFIRM = "PLAN_CONFIRM";
+    // 资料填报向导卡片化 HITL 类型
+    public static final String TYPE_FILL_LOCATOR = "FILL_LOCATOR";
+    public static final String TYPE_FILL_NODE = "FILL_NODE";
+    public static final String TYPE_FILL_FORM = "FILL_FORM";
+    // 审核工作台卡片化 HITL 类型（审阅全景 + 逐条判定 + 意见 + 下级安排同屏）
+    public static final String TYPE_REVIEW_WORKBENCH = "REVIEW_WORKBENCH";
 
     public static final String STATUS_PENDING = "PENDING";
     public static final String STATUS_APPROVED = "APPROVED";
@@ -47,6 +53,18 @@ public final class DecisionModels {
     public static final String OPTION_ABORTED = "ABORTED";
     public static final String OPTION_APPROVE_PLAN = "APPROVE_PLAN";
     public static final String OPTION_REVISE_PLAN = "REVISE_PLAN";
+    // 资料填报向导卡片决策选项
+    public static final String OPTION_CONFIRM_LOCATOR = "CONFIRM_LOCATOR";
+    public static final String OPTION_CANCEL_LOCATOR = "CANCEL_LOCATOR";
+    public static final String OPTION_SELECT_NODE = "SELECT_NODE";
+    public static final String OPTION_CHANGE_LOCATOR = "CHANGE_LOCATOR";
+    public static final String OPTION_SUBMIT_REVIEW_INTENT = "SUBMIT_REVIEW_INTENT";
+    public static final String OPTION_STOP_FILL = "STOP_FILL";
+    public static final String OPTION_SUBMIT_FILL_FORM = "SUBMIT_FILL_FORM";
+    public static final String OPTION_CANCEL_FILL_FORM = "CANCEL_FILL_FORM";
+    // 审核工作台卡片决策选项
+    public static final String OPTION_SUBMIT_REVIEW_DECISION = "SUBMIT_REVIEW_DECISION";
+    public static final String OPTION_CANCEL_REVIEW = "CANCEL_REVIEW";
 
     public static final String MODE_INLINE_RESUMED = "INLINE_RESUMED";
     public static final String MODE_NEED_RESUME = "NEED_RESUME";

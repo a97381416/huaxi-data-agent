@@ -41,7 +41,9 @@ request.interceptors.response.use(
         handleUnauthorized()
         return Promise.reject(new Error(r.msg || '未认证'))
       }
-      ElMessage.error(r.msg || '请求失败')
+      if (!resp.config?.silentError) {
+        ElMessage.error(r.msg || '请求失败')
+      }
       return Promise.reject(new Error(r.msg || `业务错误 ${r.code}`))
     }
     return r
@@ -57,7 +59,9 @@ request.interceptors.response.use(
       r && typeof r.code === 'number' && r.msg
         ? r.msg
         : err.message || '网络异常，请稍后重试'
-    ElMessage.error(msg)
+    if (!err.config?.silentError) {
+      ElMessage.error(msg)
+    }
     // reject 携带后端消息，调用方 catch(e).message 可直接展示
     return Promise.reject(new Error(msg))
   }

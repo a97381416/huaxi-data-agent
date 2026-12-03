@@ -180,10 +180,12 @@ class AgentLoopTest {
                         instanceof org.springframework.ai.model.tool.ToolCallingChatOptions tco
                         && tco.getToolCallbacks().isEmpty(),
                 "forceFinal 轮不应带工具");
-        // 占位响应已补（assistant 的 toolCall 有配对响应）
+        // 占位响应已补（assistant 的 toolCall 有配对响应，且为超轮次文案而非用户停止文案）
         List<org.springframework.ai.chat.messages.Message> round2 =
                 model.capturedPrompts.get(1).getInstructions();
-        assertTrue(round2.stream().anyMatch(m -> m instanceof ToolResponseMessage), "应有占位工具响应");
+        assertTrue(round2.stream().anyMatch(m -> m instanceof ToolResponseMessage trm
+                        && trm.getResponses().stream().anyMatch(r -> r.responseData().contains("最大轮次上限"))),
+                "超轮次 forceFinal 应使用最大轮次上限占位文案");
     }
 
     // ==================== A07 纯文本直答 ====================

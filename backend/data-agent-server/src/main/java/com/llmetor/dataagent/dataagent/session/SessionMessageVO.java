@@ -12,9 +12,11 @@ import java.util.List;
  * @param createdAt   提问时间
  * @param elapsedMs   该轮总耗时（completed_at - created_at；未完成/被中断为 null，前端折叠摘要头用）
  * @param attachments 附件元数据（M5 文件问答交付，当前恒为空列表）
+ * @param uiBlocks    非阻塞业务卡（UI_BLOCK 持久化回放；无卡片为空列表）
  */
 public record SessionMessageVO(Long id, String question, String answer, String timeline,
-                               String createdAt, Long elapsedMs, List<AttachmentInfo> attachments) {
+                               String createdAt, Long elapsedMs, List<AttachmentInfo> attachments,
+                               List<java.util.Map<String, Object>> uiBlocks) {
 
     /** 附件元数据（M5 起填充） */
     public record AttachmentInfo(String fileId, String fileName, String fileType, Long fileSize) {

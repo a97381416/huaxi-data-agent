@@ -28,7 +28,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
 
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -65,6 +67,11 @@ public class AgentController {
     private final ChatModelManager chatModelManager;
     private final ObjectMapper objectMapper;
     private final DecisionService decisionService;
+    private final com.llmetor.dataagent.dataagent.session.UiBlockStore uiBlockStore;
+
+    /** UI_BLOCK 采集缓冲：按会话暂存本轮流式业务卡，终态（COMPLETE/PAUSED）归轮到 sessionId 落库 */
+    private final Map<String, List<com.llmetor.dataagent.dataagent.session.UiBlockStore.Buffered>>
+            uiBlockBuffers = new java.util.concurrent.ConcurrentHashMap<>();
     /** 多 Agent 架构开关（single / multi），M-SA0 仅透出，M-SA4 起参与分流 */
     @org.springframework.beans.factory.annotation.Value("${data-agent.agent.mode:single}")
     private String agentMode;
@@ -94,11 +101,21 @@ public class AgentController {
             if (attached == null) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "当前会话没有进行中的回答");
             }
-            return attached.map(this::toSse);
+            return withHeartbeat(attached.map(this::toSse));
         }
+
+        // 表单挂起期协同：发新消息前先探测是否有活跃 FILL_FORM（若有则先释放旧 await 线程并暂缓置 SUPERSEDED）
+        DecisionModels.DecisionEntity activeFillForm = (!Boolean.TRUE.equals(request.recovery())
+                && !StringUtils.hasText(request.decisionId())
+                && StringUtils.hasText(request.query()))
+                ? decisionService.findActivePendingFillForm(conversationId, userId)
+                : null;
 
         // ② 执行中来了新消息（对齐豆包交互）：打断旧回答、丢弃断点，随后走全新/恢复执行
         if (liveStreams.isActive(conversationId)) {
+            if (activeFillForm != null) {
+                decisionService.releaseWaiterForTakeOver(activeFillForm.decisionId());
+            }
             takeOverActiveStream(conversationId);
         }
 
@@ -108,6 +125,7 @@ public class AgentController {
         // 一期/二期 HITL：区分「审批卡片续跑」与「用户主动发新消息（TakeOver 取代旧待决单）」
         String effectiveQuery = request.query();
         List<AgentStreamEvent> preEvents = new java.util.ArrayList<>();
+        String watchedFillFormId = null;
         boolean hitlParkedResume = StringUtils.hasText(request.decisionId())
                 && dodoAgent.isHitlParkedState(conversationId);
         if (StringUtils.hasText(request.decisionId())) {
@@ -136,19 +154,28 @@ public class AgentController {
                 }
             }
         } else if (StringUtils.hasText(effectiveQuery)) {
-            List<DecisionModels.HitlCardPayload> superseded = decisionService.markSuperseded(conversationId, userId);
+            List<DecisionModels.HitlCardPayload> superseded =
+                    decisionService.markSupersededExceptFillForm(conversationId, userId);
             for (DecisionModels.HitlCardPayload card : superseded) {
                 preEvents.add(AgentStreamEvent.hitlWithdrawn(card.decisionId(), card.type(), card));
+            }
+            if (activeFillForm != null) {
+                watchedFillFormId = activeFillForm.decisionId();
+                decisionService.beginTurnPrefillWatch(watchedFillFormId);
             }
         }
 
         Flux<AgentStreamEvent> source;
-        // ③ 存在中断快照 → 恢复执行（本次 query 作为 resumeQuery 传入，空 = 纯恢复）
-        if (dodoAgent.hasInterruptedState(conversationId)) {
-            source = dodoAgent.resumeStream(conversationId, userId, effectiveQuery,
+        // ③ 存在中断快照且本次为「纯恢复（无新 query，如空发送续跑 / HITL 原地重放）」才走 resumeStream；
+        // 若用户带新消息提问（如点停止后另起「第二条」），视同新轮次：丢弃旧断点快照、开启新提问独立落库
+        if (dodoAgent.hasInterruptedState(conversationId) && !StringUtils.hasText(effectiveQuery)) {
+            source = dodoAgent.resumeStream(conversationId, userId, null,
                     request.fileIds(), isOnline(request), skillName, resolveModelCode(request),
                     request.thinking(), request.agentMode());
         } else {
+            if (dodoAgent.hasInterruptedState(conversationId)) {
+                dodoAgent.discardInterruptedState(conversationId);
+            }
             // ④ 全新执行
             if (!StringUtils.hasText(effectiveQuery)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "query 不能为空");
@@ -165,6 +192,27 @@ public class AgentController {
             source = Flux.concat(Flux.fromIterable(preEvents), source);
         }
 
+        // 表单挂起期协同收尾：若本轮未调用 prefill_fill_form，说明用户已换话题/放弃，按原 TakeOver 置 SUPERSEDED
+        if (watchedFillFormId != null) {
+            final String watchId = watchedFillFormId;
+            source = source.concatMap(evt -> {
+                if (evt.getType() == AgentStreamEvent.Type.COMPLETE
+                        || evt.getType() == AgentStreamEvent.Type.PAUSED) {
+                    boolean hit = decisionService.finishTurnPrefillWatch(watchId);
+                    if (!hit) {
+                        DecisionModels.HitlCardPayload withdrawn =
+                                decisionService.markDecisionSuperseded(watchId, userId);
+                        if (withdrawn != null) {
+                            return Flux.just(
+                                    AgentStreamEvent.hitlWithdrawn(withdrawn.decisionId(), withdrawn.type(), withdrawn),
+                                    evt);
+                        }
+                    }
+                }
+                return Flux.just(evt);
+            }).doFinally(sig -> decisionService.finishTurnPrefillWatch(watchId));
+        }
+
         // 流级兜底：内核异常转 ERROR + COMPLETE 事件（注册表 doFinally 会按流终止摘除）
         final String convId = conversationId;
         source = source.onErrorResume(e -> {
@@ -174,9 +222,13 @@ public class AgentController {
                     AgentStreamEvent.complete(0, 0, convId, ""));
         });
 
+        // UI_BLOCK 采集：流前清残余缓冲，流内非阻塞业务卡在终态去重裁剪后按 sessionId 归轮落库（历史回放不重查主后端）
+        uiBlockBuffers.remove(convId);
+        source = source.doOnNext(evt -> captureUiBlock(convId, evt));
+
         // 注册并后台驱动：返回给前端的和重连拿到的是同一个可重放流
         Flux<ServerSentEvent<AgentStreamEvent>> registered = liveStreams.register(conversationId, userId, source);
-        return registered.map(this::toSse);
+        return withHeartbeat(registered.map(this::toSse));
     }
 
     /**
@@ -239,13 +291,18 @@ public class AgentController {
      */
     @GetMapping("/stop")
     public R<Map<String, Object>> stop(@RequestParam String conversationId) {
+        Long userId = authService.getCurrentUserIdOrNull();
         boolean interrupted = dodoAgent.interrupt(conversationId, "用户请求中断");
+        List<DecisionModels.HitlCardPayload> withdrawn = userId != null
+                ? decisionService.markSuperseded(conversationId, userId)
+                : List.of();
         boolean hasState = dodoAgent.hasInterruptedState(conversationId);
-        log.info("[data-agent] 中断流式: convId={}, interrupted={}, hasState={}",
-                conversationId, interrupted, hasState);
+        log.info("[data-agent] 中断流式: convId={}, interrupted={}, hasState={}, withdrawnHitl={}",
+                conversationId, interrupted, hasState, withdrawn.size());
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("stopped", interrupted);
         data.put("hasInterruptState", hasState);
+        data.put("withdrawnCount", withdrawn.size());
         return R.ok(data);
     }
 
@@ -312,6 +369,94 @@ public class AgentController {
      */
     private static String resolveModelCode(ChatRequest request) {
         return StringUtils.hasText(request.model()) ? request.model().trim() : null;
+    }
+
+    /**
+     * UI_BLOCK 采集：流内业务卡暂存，终态事件（COMPLETE/PAUSED）携带 sessionId 时统一落库。
+     * 终态 sessionId 缺失（异常兜底 COMPLETE）时回退用最近一张卡自带的 sessionId。
+     */
+    private void captureUiBlock(String conversationId, AgentStreamEvent evt) {
+        if (evt == null) {
+            return;
+        }
+        if (evt.getType() == AgentStreamEvent.Type.UI_BLOCK) {
+            if (evt.getBlockType() == null || evt.getBlockPayload() == null) {
+                return;
+            }
+            uiBlockBuffers.computeIfAbsent(conversationId, k -> java.util.Collections.synchronizedList(
+                    new java.util.ArrayList<>())).add(
+                    new com.llmetor.dataagent.dataagent.session.UiBlockStore.Buffered(
+                            evt.getBlockType(), evt.getBlockPayload(), evt.getToolName(),
+                            evt.getToolCallId(), evt.getSessionId()));
+            return;
+        }
+        if (evt.getType() != AgentStreamEvent.Type.COMPLETE
+                && evt.getType() != AgentStreamEvent.Type.PAUSED) {
+            return;
+        }
+        List<com.llmetor.dataagent.dataagent.session.UiBlockStore.Buffered> blocks =
+                uiBlockBuffers.remove(conversationId);
+        if (blocks == null || blocks.isEmpty()) {
+            return;
+        }
+        String sessionId = evt.getSessionId();
+        if (!StringUtils.hasText(sessionId) && !blocks.isEmpty()) {
+            sessionId = blocks.get(blocks.size() - 1).sessionId();
+        }
+        List<com.llmetor.dataagent.dataagent.session.UiBlockStore.Buffered> compacted = compactUiBlocks(blocks);
+        if (!compacted.isEmpty()) {
+            uiBlockStore.saveAll(conversationId, sessionId, compacted);
+        }
+    }
+
+    /**
+     * 同轮 UI_BLOCK 去重与主次裁剪：
+     * 1) 同类型列表卡（REVIEW_TODO_LIST）或同任务详情卡（REVIEW_DETAIL）仅保留最后一次；
+     * 2) 同轮已产出详情卡（REVIEW_DETAIL）时，抑制中间查找 taskId 产生的列表卡（REVIEW_TODO_LIST）。
+     */
+    static List<com.llmetor.dataagent.dataagent.session.UiBlockStore.Buffered> compactUiBlocks(
+            List<com.llmetor.dataagent.dataagent.session.UiBlockStore.Buffered> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        Map<String, com.llmetor.dataagent.dataagent.session.UiBlockStore.Buffered> deduped = new LinkedHashMap<>();
+        boolean hasDetail = false;
+        int idx = 0;
+        for (var b : raw) {
+            if (b == null || b.blockType() == null) {
+                continue;
+            }
+            String key = switch (b.blockType()) {
+                case "REVIEW_TODO_LIST" -> "REVIEW_TODO_LIST";
+                case "REVIEW_DETAIL" -> {
+                    hasDetail = true;
+                    String taskId = b.blockPayload() instanceof Map<?, ?> m && m.get("taskId") != null
+                            ? String.valueOf(m.get("taskId")) : "";
+                    yield taskId.isEmpty() ? "REVIEW_DETAIL" : "REVIEW_DETAIL:" + taskId;
+                }
+                default -> StringUtils.hasText(b.toolCallId())
+                        ? b.blockType() + ":" + b.toolCallId()
+                        : b.blockType() + "#" + idx;
+            };
+            // remove + put 保证后者在有序 Map 中位于最终触发顺序
+            deduped.remove(key);
+            deduped.put(key, b);
+            idx++;
+        }
+        if (hasDetail) {
+            deduped.remove("REVIEW_TODO_LIST");
+        }
+        return new java.util.ArrayList<>(deduped.values());
+    }
+
+    /** 为长周期 SSE 流附加 25s 注释心跳（仅作用于当前 HTTP 连接，不进入 LiveStreamRegistry 回放缓存） */
+    private Flux<ServerSentEvent<String>> withHeartbeat(Flux<ServerSentEvent<String>> sseFlux) {
+        Sinks.Empty<Void> done = Sinks.empty();
+        Flux<ServerSentEvent<String>> tracked = sseFlux.doFinally(sig -> done.tryEmitEmpty());
+        Flux<ServerSentEvent<String>> heartbeat = Flux.interval(Duration.ofSeconds(25))
+                .map(i -> ServerSentEvent.<String>builder().comment("keepalive").build())
+                .takeUntilOther(done.asMono());
+        return Flux.merge(tracked, heartbeat);
     }
 
     private ServerSentEvent<String> toSse(ServerSentEvent<AgentStreamEvent> sse) {

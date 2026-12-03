@@ -210,3 +210,17 @@ CREATE INDEX IF NOT EXISTS idx_grant_lookup ON agentx_decision_grant (user_id, c
 -- 11. 动作审计表扩展 decision_id 关联决策单
 ALTER TABLE agentx_action_log ADD COLUMN IF NOT EXISTS decision_id varchar(64) DEFAULT NULL;
 CREATE INDEX IF NOT EXISTS idx_action_log_decision ON agentx_action_log (decision_id);
+
+-- 12. 消息流非阻塞业务卡（UI_BLOCK 协议，随 assistant 轮次回放）
+CREATE TABLE IF NOT EXISTS agentx_ui_block (
+  id              bigint       NOT NULL,
+  conversation_id varchar(100) NOT NULL,
+  session_id      varchar(100) NOT NULL,
+  block_type      varchar(64)  NOT NULL,
+  block_payload   text         NOT NULL,
+  tool_name       varchar(100) DEFAULT NULL,
+  tool_call_id    varchar(100) DEFAULT NULL,
+  created_at      timestamp    DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id)
+);
+CREATE INDEX IF NOT EXISTS idx_ui_block_conv_session ON agentx_ui_block (conversation_id, session_id);

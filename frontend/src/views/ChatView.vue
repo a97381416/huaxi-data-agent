@@ -136,8 +136,15 @@
             </div>
 
             <!-- 助手消息：白色卡片 + 微阴影，timeline 驱动（thinking / tool / card / text / error）：靠左（执行计划在右侧独立面板） -->
-            <div v-else class="flex flex-col items-start" :data-msg-index="i">
-              <div class="chat-timeline w-full rounded-2xl rounded-tl-sm border border-gray-100 bg-white px-5 py-4 shadow-sm">
+            <div
+              v-else-if="hasBubbleBody(msg, i)"
+              class="flex w-full flex-col items-start"
+              :data-msg-index="i"
+            >
+              <div
+                v-if="hasBubbleBody(msg, i)"
+                class="chat-timeline w-full rounded-2xl rounded-tl-sm border border-gray-100 bg-white px-5 py-4 shadow-sm"
+              >
                 <!-- 占位：流式刚发起、第一个 SSE 事件还没到（卡片正文内的柔和过渡，内容到达后被替换） -->
                 <div v-if="msg.streaming && !msg.timeline.length" class="think-placeholder">
                   <el-icon :size="13" class="pg-think-icon is-loading"><Loading /></el-icon>
@@ -187,7 +194,7 @@
                           <span v-else class="tool-emoji">🔧</span>
                           <span class="tool-row-name">{{ step.status === 'running' ? `正在执行 · ${toolLabel(step.toolName)}` : toolLabel(step.toolName) }}</span>
                           <span class="live-line" v-think-scroll>{{ liveArgsTail(step.arguments) }}</span>
-                          <span class="tool-row-dur">{{ step.status === 'running' ? preciseElapsed(step.startAt) : toolDurText(step) }}</span>
+                          <span class="tool-row-dur">{{ step.status === 'running' ? preciseElapsed(step) : toolDurText(step) }}</span>
                         </div>
                         <!-- M-SA5：运行中子 Agent 内部步骤实时嵌套展示 -->
                         <div v-if="step.subSteps?.length" class="ml-5 mt-1 space-y-1 border-l-2 border-blue-100 pl-3 text-xs text-gray-500">
@@ -339,6 +346,13 @@
                   <div v-else-if="entry.block.item.type === 'text' && entry.block.item.content" class="chat-md report-md report-md--chat" :class="{ 'chat-md--placeholder': entry.block.item.placeholder }" v-html="renderMd(entry.block.item.content)"></div>
                 </template>
 
+                <!-- UI_BLOCK：消息流内嵌非阻塞业务卡（待审列表 / 三段式详情），待本轮正文输出完毕或 HITL 暂停后再呈现，避免正文未出卡片先跳出 -->
+                <UiBlockRenderer
+                  v-if="msg.uiBlocks?.length && (!msg.streaming || isMsgHitlPaused(msg))"
+                  :blocks="msg.uiBlocks"
+                  @action="handleUiBlockAction"
+                />
+
                 <!-- 场景 10 异步交错态：后台子专员仍在运行且主 Agent 已先输出阶段简报时，底部提示等待自动汇总 -->
                 <div v-if="asyncWaitingInfo(msg)" class="mt-2.5 flex items-center gap-2 rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 text-xs text-blue-700">
                   <el-icon :size="13" class="is-loading shrink-0 text-blue-500"><Loading /></el-icon>
@@ -347,7 +361,7 @@
                   </span>
                 </div>
 
-                <span v-if="msg.streaming && msg.timeline.length && !hasTailText(msg)" class="chat-cursor">▍</span>
+                <span v-if="msg.streaming && msg.timeline.length && !hasTailText(msg) && !isMsgHitlPaused(msg)" class="chat-cursor">▍</span>
                 <!-- HITL 已处理决策单折叠留痕条（随所属消息内联回显） -->
                 <div v-if="resolvedHitlForMsg(msg, i).length" class="mt-2.5 space-y-1.5">
                   <component
@@ -362,13 +376,14 @@
                   v-if="msg.interrupted"
                   class="mt-2 w-fit rounded-md bg-amber-50 px-2.5 py-1.5 text-xs text-amber-600"
                 >
-                  ⏸ 已中断 — 发送消息（可为空发送/继续）可从断点恢复
+                  ⏸ 已中断 — 直接发送（空输入）可从断点恢复，输入新问题将开启新一轮对话
                 </div>
               </div>
-              <!-- 消息级状态行（独立块，不与工具/思考同卡片）：流式全程计时，COMPLETE 后随 streaming=false 消失 -->
-              <div v-if="msg.streaming" class="live-status">
-                <el-icon :size="12" class="pg-think-icon is-loading"><Loading /></el-icon>
-                <span>工作中{{ liveStatusText(msg) }}</span>
+              <!-- 消息级状态行：HITL 卡片弹出等待操作时暂停耗时增长并切换暂停态 -->
+              <div v-if="msg.streaming" class="live-status" :class="{ 'is-hitl-paused': isMsgHitlPaused(msg) }">
+                <el-icon v-if="isMsgHitlPaused(msg)" :size="12"><VideoPause /></el-icon>
+                <el-icon v-else :size="12" class="pg-think-icon is-loading"><Loading /></el-icon>
+                <span>{{ isMsgHitlPaused(msg) ? '等待操作' : '工作中' }}{{ liveStatusText(msg) }}</span>
               </div>
               <div v-if="msg.ts" class="msg-time">{{ formatMsgTime(msg.ts) }}</div>
             </div>
@@ -384,9 +399,22 @@
         </div>
       </div>
 
-      <!-- 输入区：居中浮动容器 -->
-      <div class="shrink-0 px-6 pb-5 pt-1">
-        <div class="relative mx-auto w-full max-w-6xl">
+      <!-- 底部操作区：与上方消息流保持同构的 max-w-6xl + px-6 容器，保证左右边缘严格对齐 -->
+      <div class="shrink-0 pb-5 pt-1">
+        <div class="mx-auto w-full max-w-6xl px-6">
+          <div class="relative w-full">
+          <HitlActionDock
+            v-if="activePendingHitl"
+            :class="chatWhilePending ? 'mb-2.5' : ''"
+            :decisions="activeSession?.hitlDecisions || []"
+            :focus-decision-id="focusDecisionId"
+            :prefill-event="activePrefillEvent"
+            @decided="onHitlDecided"
+            @expired="onHitlExpired"
+          />
+          <!-- 协同类卡片（填报表单/审核工作台）挂起期保留输入框：口述补充/润色意见，
+               新消息委派专员走 prefill 推回卡片，后端 TakeOver 保活不作废当前卡片 -->
+          <template v-if="!activePendingHitl || chatWhilePending">
           <!-- 模型选择面板：点击输入栏「模型」按钮弹出（点击面板外自动关闭） -->
           <div
             v-if="modelMenuVisible"
@@ -515,14 +543,6 @@
             </div>
           </div>
 
-          <!-- HITL 授权确认卡片单焦点锚点（锚定在输入框正上方） -->
-          <HitlActionDock
-            :decisions="activeSession?.hitlDecisions || []"
-            :focus-decision-id="focusDecisionId"
-            @decided="onHitlDecided"
-            @expired="onHitlExpired"
-          />
-
           <!-- 添加上下文面板：点击输入栏「+」弹出（附件 / 业务文件 / 联网搜索，点击面板外自动关闭） -->
           <div
             v-if="ctxMenuVisible"
@@ -612,7 +632,7 @@
               :autosize="{ minRows: 1, maxRows: 6 }"
               resize="none"
               class="chat-textarea w-full"
-              :placeholder="hasPendingHitl ? '有待确认审批项（直接发新消息将作废原审批单）' : '输入问题，Enter 发送（回答进行中发送新消息将自动顶掉旧回答）；可先上传文件再提问；输 / 指定技能'"
+              :placeholder="draftPlaceholder"
               @keydown="onDraftKeydown"
             />
             <div class="mt-1 flex items-center justify-between gap-2">
@@ -670,6 +690,35 @@
                     <span>深度思考</span>
                   </button>
                 </el-tooltip>
+                <!-- 长期记忆快捷热开关：显示当前生效状态，点击即时切换个人开关，右侧小入口直达 /memory -->
+                <div v-if="memoryState.moduleEnabled" class="flex shrink-0 items-center gap-0.5">
+                  <el-tooltip
+                    :content="memoryTooltip"
+                    placement="top"
+                    :show-after="300"
+                  >
+                    <button
+                      type="button"
+                      class="memory-toggle flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs transition-all duration-200"
+                      :class="memoryState.effectiveEnabled
+                        ? 'bg-blue-50 text-blue-600 active:scale-95'
+                        : 'text-gray-400 hover:bg-gray-100 hover:text-gray-600 active:scale-95'"
+                      @click.stop="onToggleChatMemory"
+                    >
+                      <el-icon :size="14"><CollectionTag /></el-icon>
+                      <span>{{ memoryState.effectiveEnabled ? '记忆已开' : '记忆已关' }}</span>
+                    </button>
+                  </el-tooltip>
+                  <el-tooltip content="前往「我的记忆」中心" placement="top" :show-after="300">
+                    <button
+                      type="button"
+                      class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600"
+                      @click.stop="router.push('/memory')"
+                    >
+                      <el-icon :size="13"><Setting /></el-icon>
+                    </button>
+                  </el-tooltip>
+                </div>
               </div>
               <div class="flex shrink-0 items-center gap-1.5">
                 <el-tooltip v-if="activeSession?.streaming" content="停止生成" placement="top" :show-after="300">
@@ -694,6 +743,8 @@
               </div>
             </div>
           </div>
+          </template>
+          </div>
         </div>
       </div>
     </section>
@@ -714,22 +765,33 @@
       @close="closeSubDrawer"
     />
 
-    <!-- 右侧：执行计划面板（抽屉打开时自动让位；折叠时释放宽度至 w-11，避免 1280 窄屏挤压中间对话输入框） -->
+    <!-- 右侧：执行计划与填报记录面板（抽屉打开时自动让位；折叠时释放宽度至 w-11，避免 1280 窄屏挤压中间对话输入框） -->
     <aside
-      v-if="activePlan && !subDrawerVisible"
+      v-if="(activePlan || sidebarFillRecords.length) && !subDrawerVisible"
       class="flex shrink-0 flex-col border-l border-gray-100 bg-white transition-all duration-200"
       :class="planCollapsed ? 'w-11 items-center' : 'w-[280px]'"
     >
-      <!-- 面板头：标题 + 领域徽标 + 完成计数 + 折叠开关 -->
+      <!-- 面板头：标题 + 徽标 + 完成计数 + 折叠开关 -->
       <div class="flex w-full shrink-0 items-center gap-1.5 border-b border-gray-100 py-3" :class="planCollapsed ? 'justify-center px-1' : 'px-4'">
-        <el-icon v-if="!planCollapsed" :size="14" class="text-blue-600"><List /></el-icon>
-        <span v-if="!planCollapsed" class="text-[13px] font-semibold text-gray-700">执行计划</span>
-        <span v-if="!planCollapsed && activePlan.agentCode" class="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-600">
-          {{ activePlan.agentCode }}
-        </span>
-        <span v-if="!planCollapsed" class="ml-auto font-mono text-[11px]" :class="planAllDone ? 'text-emerald-600' : 'text-gray-400'">
-          {{ completedCount(planDisplay) }}/{{ activePlan.items.length }}
-        </span>
+        <template v-if="!planCollapsed">
+          <template v-if="activePlan">
+            <el-icon :size="14" class="text-blue-600"><List /></el-icon>
+            <span class="text-[13px] font-semibold text-gray-700">执行计划</span>
+            <span v-if="activePlan.agentCode" class="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-600">
+              {{ activePlan.agentCode }}
+            </span>
+            <span class="ml-auto font-mono text-[11px]" :class="planAllDone ? 'text-emerald-600' : 'text-gray-400'">
+              {{ completedCount(planDisplay) }}/{{ activePlan.items.length }}
+            </span>
+          </template>
+          <template v-else>
+            <el-icon :size="14" class="text-blue-600"><Document /></el-icon>
+            <span class="text-[13px] font-semibold text-gray-700">{{ sidebarRecordTitle }}</span>
+            <span class="ml-auto font-mono text-[11px] text-gray-400">
+              {{ sidebarFillRecords.length }} 项
+            </span>
+          </template>
+        </template>
         <button
           type="button"
           title="折叠/展开"
@@ -740,44 +802,75 @@
         </button>
       </div>
       <template v-if="!planCollapsed">
-        <!-- 进度条 + 完成态徽标 -->
-        <div class="shrink-0 px-4 pt-3">
-          <div class="h-1.5 overflow-hidden rounded-full bg-gray-100">
-            <div
-              class="h-full rounded-full transition-all duration-500"
-              :class="planAllDone ? 'bg-emerald-500' : 'bg-blue-500'"
-              :style="{ width: planProgress + '%' }"
-            ></div>
-          </div>
-          <div v-if="planAllDone" class="mt-2 text-[11px] font-medium text-emerald-600">🎉 计划全部完成</div>
-        </div>
-        <!-- 条目列表：completed 划线 / in_progress 蓝色高亮+左竖条 / pending 灰点；支持 M-SA5 双层 subItems -->
-        <div class="thin-scroll min-h-0 flex-1 overflow-y-auto px-2.5 py-2">
-          <div v-for="(t, idx) in planDisplay" :key="idx">
-            <div class="plan-item" :class="t.status">
-              <el-icon :size="14" class="plan-item-icon">
-                <CircleCheckFilled v-if="t.status === 'completed'" />
-                <Loading v-else-if="t.status === 'in_progress'" class="is-loading" />
-                <MoreFilled v-else />
-              </el-icon>
-              <span class="plan-item-text">{{ t.text }}</span>
+        <!-- 执行计划区 -->
+        <div
+          v-if="activePlan"
+          class="flex min-h-0 flex-col"
+          :class="sidebarFillRecords.length ? 'max-h-[45%] shrink-0' : 'flex-1'"
+        >
+          <!-- 进度条 + 完成态徽标 -->
+          <div class="shrink-0 px-4 pt-3">
+            <div class="h-1.5 overflow-hidden rounded-full bg-gray-100">
+              <div
+                class="h-full rounded-full transition-all duration-500"
+                :class="planAllDone ? 'bg-emerald-500' : 'bg-blue-500'"
+                :style="{ width: planProgress + '%' }"
+              ></div>
             </div>
-            <!-- 双层计划：子 Agent 微观子步骤缩进挂载（主步骤完成后自动收起） -->
-            <div v-if="t.subItems?.length && t.status !== 'completed'" class="ml-5 mt-0.5 space-y-0.5 border-l border-blue-100 pl-2.5 pb-1">
-              <div v-for="(st, sidx) in t.subItems" :key="sidx" class="plan-item text-[11px]" :class="st.status">
-                <el-icon :size="12" class="plan-item-icon">
-                  <CircleCheckFilled v-if="st.status === 'completed'" />
-                  <Loading v-else-if="st.status === 'in_progress'" class="is-loading" />
+            <div v-if="planAllDone" class="mt-2 text-[11px] font-medium text-emerald-600">🎉 计划全部完成</div>
+          </div>
+          <!-- 条目列表：completed 划线 / in_progress 蓝色高亮+左竖条 / pending 灰点；支持 M-SA5 双层 subItems -->
+          <div class="thin-scroll min-h-0 flex-1 overflow-y-auto px-2.5 py-2">
+            <div v-for="(t, idx) in planDisplay" :key="idx">
+              <div class="plan-item" :class="t.status">
+                <el-icon :size="14" class="plan-item-icon">
+                  <CircleCheckFilled v-if="t.status === 'completed'" />
+                  <Loading v-else-if="t.status === 'in_progress'" class="is-loading" />
                   <MoreFilled v-else />
                 </el-icon>
-                <span class="plan-item-text">{{ st.text }}</span>
+                <span class="plan-item-text">{{ t.text }}</span>
+              </div>
+              <!-- 双层计划：子 Agent 微观子步骤缩进挂载（主步骤完成后自动收起） -->
+              <div v-if="t.subItems?.length && t.status !== 'completed'" class="ml-5 mt-0.5 space-y-0.5 border-l border-blue-100 pl-2.5 pb-1">
+                <div v-for="(st, sidx) in t.subItems" :key="sidx" class="plan-item text-[11px]" :class="st.status">
+                  <el-icon :size="12" class="plan-item-icon">
+                    <CircleCheckFilled v-if="st.status === 'completed'" />
+                    <Loading v-else-if="st.status === 'in_progress'" class="is-loading" />
+                    <MoreFilled v-else />
+                  </el-icon>
+                  <span class="plan-item-text">{{ st.text }}</span>
+                </div>
               </div>
             </div>
           </div>
+          <!-- 尾部：最近一次更新时间（历史回放无时间戳则不显示） -->
+          <div v-if="activePlan.updatedAt" class="shrink-0 border-t border-gray-100 px-4 py-2 text-right text-[11px] text-gray-300">
+            更新于 {{ formatMsgTime(activePlan.updatedAt) }}
+          </div>
         </div>
-        <!-- 尾部：最近一次更新时间（历史回放无时间戳则不显示） -->
-        <div v-if="activePlan.updatedAt" class="shrink-0 border-t border-gray-100 px-4 py-2 text-right text-[11px] text-gray-300">
-          更新于 {{ formatMsgTime(activePlan.updatedAt) }}
+
+        <!-- 填报与确认留痕记录区（由主对话框迁入右侧栏，按时间顺序紧邻排列） -->
+        <div v-if="sidebarFillRecords.length" class="flex min-h-0 flex-1 flex-col">
+          <div
+            v-if="activePlan"
+            class="flex shrink-0 items-center gap-1.5 border-y border-gray-100 px-4 py-2.5"
+          >
+            <el-icon :size="14" class="text-blue-600"><Document /></el-icon>
+            <span class="text-[13px] font-semibold text-gray-700">{{ sidebarRecordTitle }}</span>
+            <span class="ml-auto font-mono text-[11px] text-gray-400">
+              {{ sidebarFillRecords.length }} 项
+            </span>
+          </div>
+          <div class="thin-scroll min-h-0 flex-1 space-y-1.5 overflow-y-auto px-2.5 py-2.5">
+            <component
+              v-for="dec in sidebarFillRecords"
+              :key="dec.decisionId"
+              :is="hitlCardComponent(dec.type)"
+              :card="dec"
+              :highlighted="focusDecisionId === dec.decisionId"
+              in-sidebar
+            />
+          </div>
         </div>
       </template>
     </aside>
@@ -786,17 +879,18 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
-  ArrowDown, CircleCheckFilled, Close, Cpu, Delete, Document, Connection, List, Loading,
-  MoreFilled, Paperclip, Plus, Top, VideoPause, MagicStick, WarningFilled, UploadFilled
+  ArrowDown, CircleCheckFilled, Close, CollectionTag, Cpu, Delete, Document, Connection, List, Loading,
+  MoreFilled, Paperclip, Plus, Setting, Top, VideoPause, MagicStick, WarningFilled, UploadFilled
 } from '@element-plus/icons-vue'
 import {
   deleteSession, getAgentCapabilities, getAgentStreamStatus, getSessionDetail, listChatSkills, listSessions,
   openAgentResume, openAgentStream, stopAgent
 } from '@/api/agent'
 import { listChatModels } from '@/api/model'
+import { fetchMemoryOverview, toggleUserMemory } from '@/api/memory'
 import { uploadToMainPlatform } from '@/api/mainPlatform'
 import { deleteFile, filePreviewUrl, isImageType, uploadFile } from '@/api/file'
 import { renderReportMarkdown } from '@/utils/reportMarkdown'
@@ -809,8 +903,13 @@ import HitlPermissionCard from '@/components/HitlPermissionCard.vue'
 import HitlQuestionCard from '@/components/HitlQuestionCard.vue'
 import HitlVerifyCard from '@/components/HitlVerifyCard.vue'
 import HitlPlanCard from '@/components/HitlPlanCard.vue'
+import FillLocatorCard from '@/components/FillLocatorCard.vue'
+import FillNodeCard from '@/components/FillNodeCard.vue'
+import FillFormCard from '@/components/FillFormCard.vue'
+import ReviewWorkbenchCard from '@/components/ReviewWorkbenchCard.vue'
+import UiBlockRenderer from '@/components/UiBlockRenderer.vue'
 import { listConversationHitlDecisions } from '@/api/hitl'
-import { isSubAgentTool, subAgentDisplayName } from '@/utils/agentNames'
+import { activeElapsedMs, isSubAgentTool, subAgentDisplayName } from '@/utils/agentNames'
 
 /** 单轮最多上传文件数（对齐后端 data-agent.file.max-count） */
 const MAX_FILES_PER_TURN = 3
@@ -863,9 +962,8 @@ const activeSession = computed(() => sessions[activeCid.value])
 
 const route = useRoute()
 const focusDecisionId = ref('')
-const hasPendingHitl = computed(() =>
-  (activeSession.value?.hitlDecisions || []).some((d) => d.status === 'PENDING')
-)
+const activePrefillEvent = ref(null)
+const draftPlaceholder = '输入问题，Enter 发送（回答进行中发送新消息将自动顶掉旧回答）；可先上传文件再提问；输 / 指定技能'
 
 function ensureSession(cid) {
   if (!sessions[cid]) {
@@ -881,6 +979,10 @@ function hitlCardComponent(type) {
   if (type === 'QUESTION') return HitlQuestionCard
   if (type === 'VERIFY_OUTCOME') return HitlVerifyCard
   if (type === 'PLAN_CONFIRM') return HitlPlanCard
+  if (type === 'FILL_LOCATOR') return FillLocatorCard
+  if (type === 'FILL_NODE') return FillNodeCard
+  if (type === 'FILL_FORM') return FillFormCard
+  if (type === 'REVIEW_WORKBENCH') return ReviewWorkbenchCard
   return HitlPermissionCard
 }
 
@@ -899,44 +1001,166 @@ function collectMsgToolCallIds(msg) {
   return ids
 }
 
-function resolvedHitlForMsg(msg, msgIdx) {
-  const s = activeSession.value
-  const all = (s?.hitlDecisions || []).filter((d) => d.status !== 'PENDING')
-  if (!all.length || !msg || msg.role !== 'ai') return []
-  const msgs = s.messages || []
+/** 单焦点槽位：当前会话唯一活跃待处理 HITL 决策单（优先聚焦由待办抽屉跳转的 decisionId） */
+const activePendingHitl = computed(() => {
+  const pending = (activeSession.value?.hitlDecisions || []).filter((d) => d.status === 'PENDING')
+  if (!pending.length) return null
+  if (focusDecisionId.value) {
+    const focused = pending.find((d) => d.decisionId === focusDecisionId.value)
+    if (focused) return focused
+  }
+  return pending[0]
+})
+
+/** 挂起期可继续对话的协同类卡片：填报表单（prefill_fill_form）/ 审核工作台（prefill_review_workbench），
+ *  新消息由后端 TakeOver 保活（markSupersededExceptFillForm 保留这两类），卡片不作废 */
+const CHATABLE_PENDING_TYPES = new Set(['FILL_FORM', 'REVIEW_WORKBENCH'])
+const chatWhilePending = computed(() => {
+  const c = activePendingHitl.value
+  return Boolean(c && CHATABLE_PENDING_TYPES.has(c.type))
+})
+
+/** 定位决策单在对话消息列表中的归属 AI 消息下标；返回 -1 表示末尾尚无对应 AI 消息载体 */
+function hitlOwnerMsgIndex(d, msgs) {
+  if (!d || !Array.isArray(msgs) || !msgs.length) return -1
+  // 1. 优先归属首个明确绑定该 decisionId 或相同 toolCallId 的 AI 消息（防止慢路径重放重复挂载）
+  const explicitIdx = msgs.findIndex((m) => {
+    if (m.role !== 'ai') return false
+    if (Array.isArray(m.hitlDecisionIds) && m.hitlDecisionIds.includes(d.decisionId)) return true
+    return Boolean(d.toolCallId && collectMsgToolCallIds(m).has(d.toolCallId))
+  })
+  if (explicitIdx >= 0) return explicitIdx
+
   const aiIndices = msgs.map((m, idx) => (m.role === 'ai' ? idx : -1)).filter((x) => x >= 0)
-  if (!aiIndices.length) return []
+  if (!aiIndices.length) return -1
   const lastAiIdx = aiIndices[aiIndices.length - 1]
 
-  return all.filter((d) => {
-    // 1. 优先归属首个明确绑定该 decisionId 或相同 toolCallId 的 AI 消息（防止慢路径重放重复挂载）
-    let ownerIdx = msgs.findIndex((m) => {
-      if (m.role !== 'ai') return false
-      if (Array.isArray(m.hitlDecisionIds) && m.hitlDecisionIds.includes(d.decisionId)) return true
-      return Boolean(d.toolCallId && collectMsgToolCallIds(m).has(d.toolCallId))
-    })
+  // 2. 兜底匹配（如刷新历史后未落库的 toolCallId）：按决策创建时间定位到所属轮次的 AI 消息
+  const dTs = dbTimeToTs(d.createdAt)
+  if (dTs != null) {
+    let candidate = -1
+    for (let k = 0; k < msgs.length; k++) {
+      const m = msgs[k]
+      if (m.role === 'user' && m.ts != null && m.ts > dTs + 2000 && candidate >= 0) {
+        break
+      }
+      if (m.role === 'ai') candidate = k
+    }
+    if (candidate >= 0) return candidate
+    const lastMsg = msgs[msgs.length - 1]
+    if (lastMsg?.role === 'user' && lastMsg.ts != null && dTs >= lastMsg.ts - 2000) {
+      return d.status === 'PENDING' ? -1 : lastAiIdx
+    }
+    return aiIndices[0]
+  }
+  if (d.status === 'SUPERSEDED' && aiIndices.length >= 2) {
+    return aiIndices[aiIndices.length - 2]
+  }
+  return lastAiIdx
+}
 
-    // 2. 兜底匹配（如刷新历史后未落库的 toolCallId）：按决策创建时间定位到所属轮次的 AI 消息
-    if (ownerIdx < 0) {
-      const dTs = dbTimeToTs(d.createdAt)
-      if (dTs != null) {
-        let candidate = -1
-        for (let k = 0; k < msgs.length; k++) {
-          const m = msgs[k]
-          if (m.role === 'user' && m.ts != null && m.ts > dTs + 2000 && candidate >= 0) {
-            break
-          }
-          if (m.role === 'ai') candidate = k
+/** 迁入右侧栏展示的交互留痕类型（含填报向导、提审信息确认与授权确认），按时间顺序紧邻排列 */
+const SIDEBAR_HITL_TYPES = new Set([
+  'FILL_LOCATOR',
+  'FILL_NODE',
+  'FILL_FORM',
+  'QUESTION',
+  'PERMISSION',
+  'PLAN_CONFIRM',
+  'VERIFY_OUTCOME',
+  'REVIEW_WORKBENCH'
+])
+
+const sidebarRecordTitle = computed(() => {
+  const list = activeSession.value?.hitlDecisions || []
+  const hasFill = list.some((d) => d.type === 'FILL_LOCATOR' || d.type === 'FILL_NODE' || d.type === 'FILL_FORM')
+  return hasFill ? '填报记录' : '操作记录'
+})
+
+const sidebarFillRecords = computed(() =>
+  (activeSession.value?.hitlDecisions || []).filter(
+    (d) => d.status !== 'PENDING' && SIDEBAR_HITL_TYPES.has(d.type)
+  )
+)
+
+function resolvedHitlForMsg(msg, msgIdx) {
+  const s = activeSession.value
+  const all = (s?.hitlDecisions || []).filter(
+    (d) => d.status !== 'PENDING' && !SIDEBAR_HITL_TYPES.has(d.type)
+  )
+  if (!all.length || !msg || msg.role !== 'ai') return []
+  const msgs = s.messages || []
+  return all.filter((d) => hitlOwnerMsgIndex(d, msgs) === msgIdx)
+}
+
+function hasBubbleBody(msg, msgIdx) {
+  return Boolean(msg?.streaming || msg?.timeline?.length || msg?.uiBlocks?.length
+    || resolvedHitlForMsg(msg, msgIdx).length || msg?.interrupted)
+}
+
+/** 暂停指定 AI 消息及其所有运行中工具/子专员的耗时增长（HITL 卡片弹出期间） */
+function pauseHitlTimers(msg, now = Date.now()) {
+  if (!msg) return
+  if (msg.hitlPausedAt == null) msg.hitlPausedAt = now
+  for (const it of msg.timeline || []) {
+    if (it.type === 'tool' && it.status === 'running') {
+      if (it.hitlPausedAt == null) it.hitlPausedAt = now
+      for (const sub of it.subSteps || []) {
+        if (sub.type === 'tool' && sub.status === 'running' && sub.hitlPausedAt == null) {
+          sub.hitlPausedAt = now
         }
-        ownerIdx = candidate >= 0 ? candidate : aiIndices[0]
-      } else if (d.status === 'SUPERSEDED' && aiIndices.length >= 2) {
-        ownerIdx = aiIndices[aiIndices.length - 2]
-      } else {
-        ownerIdx = lastAiIdx
       }
     }
-    return ownerIdx === msgIdx
+  }
+}
+
+/** 恢复指定 AI 消息及其工具/子专员计时，将本次暂停时长累加进 hitlPausedMs */
+function resumeHitlTimers(msg, now = Date.now()) {
+  if (!msg) return
+  if (msg.hitlPausedAt != null) {
+    msg.hitlPausedMs = (msg.hitlPausedMs || 0) + Math.max(0, now - msg.hitlPausedAt)
+    msg.hitlPausedAt = null
+  }
+  for (const it of msg.timeline || []) {
+    if (it.hitlPausedAt != null) {
+      it.hitlPausedMs = (it.hitlPausedMs || 0) + Math.max(0, now - it.hitlPausedAt)
+      it.hitlPausedAt = null
+    }
+    for (const sub of it.subSteps || []) {
+      if (sub.hitlPausedAt != null) {
+        sub.hitlPausedMs = (sub.hitlPausedMs || 0) + Math.max(0, now - sub.hitlPausedAt)
+        sub.hitlPausedAt = null
+      }
+    }
+  }
+}
+
+function msgHasPendingHitl(s, msg, msgIdx) {
+  if (!s || !msg || msg.role !== 'ai') return false
+  const msgs = s.messages || []
+  return (s.hitlDecisions || []).some((d) => {
+    if (d.status !== 'PENDING') return false
+    if (Array.isArray(msg.hitlDecisionIds) && msg.hitlDecisionIds.includes(d.decisionId)) return true
+    return hitlOwnerMsgIndex(d, msgs) === msgIdx
   })
+}
+
+function isMsgHitlPaused(msg) {
+  return Boolean(msg?.hitlPausedAt != null)
+}
+
+/** 根据当前会话 PENDING 卡片状态同步活跃流的计时冻结/恢复 */
+function syncHitlTimerState(cid) {
+  const s = sessions[cid]
+  const live = liveStreams.get(cid)
+  const msg = live?.aiMsg
+  if (!s || !msg) return
+  const msgIdx = (s.messages || []).indexOf(msg)
+  if (msgHasPendingHitl(s, msg, msgIdx)) {
+    pauseHitlTimers(msg)
+  } else {
+    resumeHitlTimers(msg)
+  }
 }
 
 function upsertHitlDecision(cid, payload) {
@@ -951,6 +1175,7 @@ function upsertHitlDecision(cid, payload) {
   } else {
     s.hitlDecisions.push(merged)
   }
+  syncHitlTimerState(cid)
   window.dispatchEvent(new CustomEvent('hitl-pending-changed'))
 }
 
@@ -968,6 +1193,7 @@ async function loadHitlDecisions(cid) {
           return { ...d, parked }
         })
       : []
+    syncHitlTimerState(cid)
   } catch {
     /* 静默失败 */
   }
@@ -979,6 +1205,7 @@ function onHitlExpired(decisionId) {
   const item = s.hitlDecisions.find((d) => d.decisionId === decisionId)
   if (item && item.status === 'PENDING') {
     item.status = 'EXPIRED'
+    syncHitlTimerState(activeCid.value)
     window.dispatchEvent(new CustomEvent('hitl-pending-changed'))
   }
 }
@@ -988,11 +1215,25 @@ function onHitlDecided(resp) {
   if (!cid || !resp?.decisionId) return
   if (resp.decision) {
     upsertHitlDecision(cid, { ...resp.decision, parked: false })
+  } else {
+    const s = sessions[cid]
+    const existing = s?.hitlDecisions?.find((d) => d.decisionId === resp.decisionId)
+    if (existing) {
+      existing.status = resp.status || 'ANSWERED'
+      existing.parked = false
+    }
+    syncHitlTimerState(cid)
+    window.dispatchEvent(new CustomEvent('hitl-pending-changed'))
   }
   // 二期 HITL 快路径：命中在线等待线程，保持原 SSE 连接不动，毫秒级原地继续接收结果
   if (resp.mode === 'INLINE_RESUMED') {
     autoScroll.value = true
     scrollToBottom()
+    return
+  }
+  // 已挂起/已停止对话的必选提问卡点击「终止任务」：直接收口不再唤醒已停止的会话续跑
+  if (resp.status === 'ABORTED' && resp.decision?.type === 'QUESTION') {
+    ElMessage.info('已终止本次确认任务')
     return
   }
   // 慢路径（Park & Resume / 一期兜底）：自动发起 POST /agent/resume 续跑
@@ -1116,8 +1357,20 @@ function newConversation() {
   const s = ensureSession(cid)
   s.loaded = true
   activeCid.value = cid
+  autoScroll.value = true
   syncUrl(cid)
 }
+
+watch(
+  () => activePendingHitl.value?.decisionId,
+  (decId) => {
+    if (!decId) return
+    nextTick(() => {
+      scrollToBottom()
+      setTimeout(scrollToBottom, 80)
+    })
+  }
+)
 
 function syncUrl(cid) {
   const u = new URL(window.location.href)
@@ -1147,6 +1400,50 @@ const thinking = ref(localStorage.getItem('da-thinking') !== '0')
 function toggleThinking() {
   thinking.value = !thinking.value
   localStorage.setItem('da-thinking', thinking.value ? '1' : '0')
+}
+
+// ── 长期记忆热开关状态（同步后端全局+个人热开关） ──
+const router = useRouter()
+const memoryState = reactive({
+  moduleEnabled: false,
+  globalEnabled: true,
+  userEnabled: true,
+  effectiveEnabled: false
+})
+const memoryTooltip = computed(() => {
+  if (!memoryState.globalEnabled) {
+    return '管理员已关闭全局长期记忆（点击前往记忆中心查看）'
+  }
+  return memoryState.userEnabled
+    ? '长期记忆已开启：跨会话自动记住你的口径偏好与项目简称（点击关闭）'
+    : '个人长期记忆已关闭：不会读取或沉淀你的偏好（点击开启）'
+})
+async function loadMemoryStatus() {
+  try {
+    const ov = await fetchMemoryOverview(false, false, true)
+    memoryState.moduleEnabled = !!ov.moduleEnabled
+    memoryState.globalEnabled = !!ov.globalEnabled
+    memoryState.userEnabled = !!ov.userEnabled
+    memoryState.effectiveEnabled = !!ov.effectiveEnabled
+  } catch {
+    memoryState.moduleEnabled = false
+  }
+}
+async function onToggleChatMemory() {
+  if (!memoryState.globalEnabled) {
+    ElMessage.warning('管理员已关闭全局长期记忆，暂无法开启')
+    router.push('/memory')
+    return
+  }
+  const target = !memoryState.userEnabled
+  try {
+    const res = await toggleUserMemory(target, false)
+    memoryState.userEnabled = !!res.userEnabled
+    memoryState.effectiveEnabled = !!res.effectiveEnabled
+    ElMessage.success(memoryState.userEnabled ? '长期记忆已开启' : '长期记忆已关闭')
+  } catch {
+    /* request.js 已统一弹错 */
+  }
 }
 
 // ── 模型选择：本轮回答使用的对话模型（/agent/models；空清单隐藏按钮走后端默认） ──
@@ -1319,8 +1616,38 @@ const listRef = ref(null)
 const autoScroll = ref(true)
 const SCROLL_BOTTOM_THRESHOLD = 80
 
+/**
+ * 同轮 UI_BLOCK 去重与主次裁剪（兼容历史已落库的冗余卡片）：
+ * 1) REVIEW_TODO_LIST 同轮仅保留最后一次，REVIEW_DETAIL 按 taskId 去重保留最后一次；
+ * 2) 同轮已产出详情卡（REVIEW_DETAIL）时，抑制中间查找 taskId 产生的列表卡（REVIEW_TODO_LIST）。
+ */
+function compactUiBlocks(raw) {
+  if (!Array.isArray(raw) || !raw.length) return []
+  const deduped = new Map()
+  let hasDetail = false
+  raw.forEach((b, idx) => {
+    if (!b || !b.blockType) return
+    let key
+    if (b.blockType === 'REVIEW_TODO_LIST') {
+      key = 'REVIEW_TODO_LIST'
+    } else if (b.blockType === 'REVIEW_DETAIL') {
+      hasDetail = true
+      const taskId = b.blockPayload?.taskId ? String(b.blockPayload.taskId) : ''
+      key = taskId ? `REVIEW_DETAIL:${taskId}` : 'REVIEW_DETAIL'
+    } else {
+      key = b.toolCallId ? `${b.blockType}:${b.toolCallId}` : `${b.blockType}#${idx}`
+    }
+    deduped.delete(key)
+    deduped.set(key, b)
+  })
+  if (hasDetail) deduped.delete('REVIEW_TODO_LIST')
+  return Array.from(deduped.values())
+}
+
 function newAssistantMsg() {
-  return reactive({ role: 'ai', timeline: [], streaming: true, interrupted: false, error: '', ts: Date.now() })
+  return reactive({
+    role: 'ai', timeline: [], uiBlocks: [], streaming: true, interrupted: false, error: '', ts: Date.now()
+  })
 }
 
 function safeParse(s, fallback) {
@@ -1373,10 +1700,17 @@ async function loadConversation(cid) {
       }
       items = items.filter((it) => it.type !== 'todo')
       if (items.length === 0 && round.answer) items = [{ type: 'text', content: round.answer }]
+      const historyUiBlocks = Array.isArray(round.uiBlocks) ? round.uiBlocks : []
       // 该轮还没有可回放内容（流式进行中，终态才落库）：只保留问题，不渲染空助手气泡
-      if (items.length === 0) continue
+      if (items.length === 0 && historyUiBlocks.length === 0) continue
       loaded.push({
         role: 'ai',
+        uiBlocks: compactUiBlocks(historyUiBlocks.map((b) => ({
+          blockType: b.blockType,
+          blockPayload: b.blockPayload,
+          toolName: b.toolName,
+          toolCallId: b.toolCallId
+        }))),
         // M-E1：历史回放时在业务工具块后重建派生卡片块（卡片是前端从工具结果提取的，服务端不落卡片段）
         timeline: hydrateCards(items.map((it) => (it.type === 'tool' ? { ...it, showResult: false } : it))),
         streaming: false,
@@ -1469,6 +1803,33 @@ function onStreamEvent(cid, entry) {
     const msg = entry.aiMsg
     const timeline = msg.timeline
 
+    // 非阻塞业务卡（UI_BLOCK）：写入当前 assistant 消息，同轮去重与主次裁剪后在正文下方渲染；不触发 PAUSED、不锁输入框
+    if (data.type === 'UI_BLOCK') {
+      if (!data.blockType || !data.blockPayload) return
+      const block = {
+        blockType: data.blockType,
+        blockPayload: data.blockPayload,
+        toolName: data.toolName || '',
+        toolCallId: data.toolCallId || ''
+      }
+      msg.uiBlocks = compactUiBlocks([...(Array.isArray(msg.uiBlocks) ? msg.uiBlocks : []), block])
+      if (cid === activeCid.value) nextTick(scrollToBottom)
+      return
+    }
+
+    // 填报向导：表单打开期间对话协同 AI 预填增量推送（不新建决策单，不触发 SUPERSEDED）
+    if (data.type === 'FILL_FORM_PREFILL') {
+      const decId = data.decisionId || data.hitlPayload?.decisionId || ''
+      if (decId && data.hitlPayload) {
+        activePrefillEvent.value = {
+          decisionId: decId,
+          ...(data.hitlPayload || {}),
+          _ts: Date.now()
+        }
+      }
+      return
+    }
+
     // 一期 HITL：优先拦截 HITL 事件（含子 Agent 穿透出来的 HITL_REQUEST），直接呈现到主聊天窗口
     if (data.type === 'HITL_REQUEST' || data.type === 'HITL_RESOLVED' || data.type === 'HITL_WITHDRAWN') {
       if (data.hitlPayload) {
@@ -1489,6 +1850,7 @@ function onStreamEvent(cid, entry) {
             }
           }
         }
+        syncHitlTimerState(cid)
       }
       if (cid === activeCid.value) scrollToBottom()
       return
@@ -1550,7 +1912,7 @@ function onStreamEvent(cid, entry) {
             if (subItem) {
               subItem.status = data.success === false ? 'failed' : 'completed'
               subItem.result = data.result || ''
-              subItem.durationMs = Date.now() - (subItem.startAt || Date.now())
+              subItem.durationMs = activeElapsedMs(subItem, Date.now()) ?? (Date.now() - (subItem.startAt || Date.now()))
               // M-SA5 确认卡外层冒泡：子工具产出 __card:"confirm" 时直接推入顶层 timeline 展示按钮
               if (CARD_TOOLS.has((subItem.toolName || '').toLowerCase())) {
                 for (const card of extractCards(subItem.result)) {
@@ -1631,8 +1993,8 @@ function onStreamEvent(cid, entry) {
           // success=false：工具失败也发 TOOL_END（result 为错误 JSON），徽章标红不再空转
           item.status = data.success === false ? 'failed' : 'completed'
           item.result = data.result || ''
-          // ③ 工具耗时：徽章展示「中文名 X.Xs」（历史回放无时间戳则只显示中文名）
-          item.durationMs = Date.now() - (item.startAt || Date.now())
+          // ③ 工具耗时：扣减 HITL 等待暂停时间
+          item.durationMs = activeElapsedMs(item, Date.now()) ?? (Date.now() - (item.startAt || Date.now()))
           // 完成时刻（本地展示字段）：快工具的"完成态直播行最短停留"用它判断是否还在停留期
           if (item.status === 'completed') item.completedAt = Date.now()
           // M-E1/E2：业务工具结果尾部的 __card JSON 提取成卡片块（确认卡/选择卡/填报面板等，可多张）
@@ -1670,9 +2032,13 @@ function onStreamEvent(cid, entry) {
       }
       case 'COMPLETE': {
         closeThink(timeline)
+        const nowDone = Date.now()
+        resumeHitlTimers(msg, nowDone)
         msg.streaming = false
-        // 总耗时/轮次（COMPLETE 终态事件带回，整条消息一份）；历史回放的消息没有该字段
-        if (data.elapsedMs != null) msg.elapsedMs = data.elapsedMs
+        // 总耗时/轮次（COMPLETE 终态事件带回，扣减前端记录的 HITL 交互等待时间）；历史回放的消息没有该字段
+        if (data.elapsedMs != null) {
+          msg.elapsedMs = Math.max(0, data.elapsedMs - Math.min(data.elapsedMs, msg.hitlPausedMs || 0))
+        }
         if (data.rounds != null) msg.rounds = data.rounds
         const sDone = sessions[cid]
         if (sDone && liveStreams.get(cid) === entry && !entry.paused) {
@@ -1683,6 +2049,10 @@ function onStreamEvent(cid, entry) {
             sDone.plan.items.forEach((t) => { if (t.status === 'in_progress') t.status = 'completed' })
             sDone.plan.updatedAt = Date.now()
           }
+        }
+        // 流结束后若本条消息挂载了 UI_BLOCK，等卡片渲染完毕后滚到底部
+        if (msg.uiBlocks?.length && cid === activeCid.value) {
+          nextTick(scrollToBottom)
         }
         break
       }
@@ -1696,19 +2066,23 @@ function onStreamEvent(cid, entry) {
 /** HITL 超时转后台挂起落地：不标中断报错，仅结束当前流等待用户点选卡片 */
 function applyHitlParkedState(cid, entry) {
   const msg = entry.aiMsg
+  const now = Date.now()
+  resumeHitlTimers(msg, now)
   closeThink(msg.timeline)
   msg.streaming = false
   msg.interrupted = false
+  const activeMsgMs = activeElapsedMs(msg, now)
+  if (activeMsgMs != null) msg.elapsedMs = activeMsgMs
   entry.aiMsg.timeline.forEach((it) => {
     if (it.type === 'tool' && it.status === 'running') {
       it.status = 'completed'
-      it.durationMs = it.startAt ? Date.now() - it.startAt : it.durationMs
+      it.durationMs = activeElapsedMs(it, now) ?? it.durationMs
       it.result = '⏸️ 等待用户在交互卡片上完成选择或审批后自动续跑'
       if (Array.isArray(it.subSteps)) {
         it.subSteps.forEach((sub) => {
           if (sub.type === 'tool' && sub.status === 'running') {
             sub.status = 'completed'
-            sub.durationMs = sub.startAt ? Date.now() - sub.startAt : sub.durationMs
+            sub.durationMs = activeElapsedMs(sub, now) ?? sub.durationMs
           }
         })
       }
@@ -2106,6 +2480,24 @@ function sendText(text) {
   send()
 }
 
+/**
+ * UI_BLOCK 卡片动作：
+ * - view-detail：自动帮用户发送定位消息，AI 回复风险重点 + 正文三段式详情卡（保留问答上下文）
+ * - open-workbench：仅在用户明确点击「开始审核」时发送，触发瘦身版 HITL 工作台
+ */
+function handleUiBlockAction(event) {
+  if (!event?.taskId) return
+  if (activeSession.value?.streaming) {
+    ElMessage.warning('当前正在生成，请稍候再操作')
+    return
+  }
+  if (event.type === 'view-detail') {
+    sendText(`查看待审任务详情：${event.title || event.taskId}（taskId=${event.taskId}）`)
+  } else if (event.type === 'open-workbench') {
+    sendText(`开始审核该任务（taskId=${event.taskId}）`)
+  }
+}
+
 async function onStop() {
   const cid = activeCid.value
   const entry = liveStreams.get(cid)
@@ -2117,6 +2509,10 @@ async function onStop() {
   } catch {
     // 打断请求失败才本地断开（流可能仍在跑，auto-reconnect 会接回）
     entry.controller?.abort?.()
+  } finally {
+    // 同步刷新会话 HITL 状态与顶栏待办角标（后端 /stop 已将未决卡置为 SUPERSEDED）
+    await loadHitlDecisions(cid)
+    window.dispatchEvent(new CustomEvent('hitl-pending-changed'))
   }
 }
 
@@ -2238,6 +2634,9 @@ const TOOL_LABELS = {
   cancelconfirm: '取消确认',
   ask_user_question: '需求澄清提问',
   confirm_plan: '执行计划确认',
+  open_fill_locator: '打开填报定位卡',
+  open_fill_form: '打开填报向导卡',
+  prefill_fill_form: 'AI预填表单',
   getreviewdetail: '查审核详情',
   gettaskdetail: '查任务详情',
   listmytasks: '查我的待办',
@@ -2406,16 +2805,20 @@ function toolDurText(step) {
   return step.durationMs != null ? `${(step.durationMs / 1000).toFixed(1)}s` : ''
 }
 
-/** 运行中条目的已耗时（0.1s 精度跳动） */
-function preciseElapsed(startAt) {
-  if (!startAt) return ''
-  return `${((nowTick.value - startAt) / 1000).toFixed(1)}s`
+/** 运行中条目的已耗时（0.1s 精度跳动，HITL 弹出期间暂停增长） */
+function preciseElapsed(stepOrStartAt) {
+  if (!stepOrStartAt) return ''
+  const ms = typeof stepOrStartAt === 'object'
+    ? activeElapsedMs(stepOrStartAt, nowTick.value)
+    : Math.max(0, nowTick.value - stepOrStartAt)
+  return ms != null ? `${(ms / 1000).toFixed(1)}s` : ''
 }
 
-/** 消息级状态行文案：" · 1 分 32.8 秒"（流式全程计时；无起点只显示"工作中"） */
+/** 消息级状态行文案：" · 1 分 32.8 秒"（流式全程计时，HITL 卡片弹出期间暂停增长） */
 function liveStatusText(msg) {
-  if (!msg.startAt) return ''
-  const total = Math.max(0, nowTick.value - msg.startAt) / 1000
+  const ms = activeElapsedMs(msg, nowTick.value)
+  if (ms == null) return ''
+  const total = ms / 1000
   const m = Math.floor(total / 60)
   const s = total - m * 60
   return m > 0 ? ` · ${m} 分 ${s.toFixed(1)} 秒` : ` · ${s.toFixed(1)} 秒`
@@ -2575,7 +2978,7 @@ function toggleWork(msg) {
 /** 摘要头文案："已工作 · 32.1 秒 · 协作 2 个专员（数据分析专员、审核审批专员）" */
 function workSummaryText(msg) {
   const ms = msg.elapsedMs != null ? msg.elapsedMs
-    : (msg.startAt != null && !msg.streaming ? Date.now() - msg.startAt : null)
+    : (msg.startAt != null && !msg.streaming ? activeElapsedMs(msg, Date.now()) : null)
   let base = '已工作'
   if (ms != null) {
     const total = ms / 1000
@@ -2792,6 +3195,7 @@ onMounted(async () => {
   } catch {
     /* 忽略：/agent/models 不可用时按钮隐藏，走默认模型 */
   }
+  loadMemoryStatus()
   // 模型面板：点击面板/按钮以外区域关闭
   document.addEventListener('click', onDocClickCloseModelMenu)
 })
@@ -2971,6 +3375,13 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: #2563eb;
   font-variant-numeric: tabular-nums;
+}
+
+.live-status.is-hitl-paused {
+  animation: none;
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #475569;
 }
 
 @keyframes live-status-flow {

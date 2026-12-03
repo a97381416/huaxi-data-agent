@@ -36,7 +36,11 @@ public class AgentStreamEvent {
         /** HITL 决策已处理（批准/拒绝/自动放行/已消费） */
         HITL_RESOLVED,
         /** HITL 决策已撤回/过期/被新消息取代 */
-        HITL_WITHDRAWN
+        HITL_WITHDRAWN,
+        /** 资料填报向导：表单打开期间对话协同 AI 预填推送 */
+        FILL_FORM_PREFILL,
+        /** 非阻塞业务卡（消息流内嵌，不占用 HITL 工作台、不锁输入框） */
+        UI_BLOCK
     }
 
     private final Type type;
@@ -72,6 +76,10 @@ public class AgentStreamEvent {
     private final String hitlType;
     /** 一期 HITL：结构化卡片数据载荷 */
     private final Object hitlPayload;
+    /** UI_BLOCK：业务卡类型（如 REVIEW_TODO_LIST / REVIEW_DETAIL） */
+    private final String blockType;
+    /** UI_BLOCK：业务卡载荷（版本化 JSON，前端按 blockType 分发渲染） */
+    private final Object blockPayload;
 
     private AgentStreamEvent(Type type, String content, String toolName, String toolCallId,
                              String arguments, String result, Boolean success, String code, String message,
@@ -80,7 +88,7 @@ public class AgentStreamEvent {
                              Long elapsedMs, Integer rounds) {
         this(type, content, toolName, toolCallId, arguments, result, success, code, message, detail,
                 pauseReason, totalPromptTokens, totalCompletionTokens, conversationId, sessionId,
-                elapsedMs, rounds, null, null, null, null, null);
+                elapsedMs, rounds, null, null, null, null, null, null, null);
     }
 
     private AgentStreamEvent(Type type, String content, String toolName, String toolCallId,
@@ -90,7 +98,7 @@ public class AgentStreamEvent {
                              Long elapsedMs, Integer rounds, String agentCode, String parentToolCallId) {
         this(type, content, toolName, toolCallId, arguments, result, success, code, message, detail,
                 pauseReason, totalPromptTokens, totalCompletionTokens, conversationId, sessionId,
-                elapsedMs, rounds, agentCode, parentToolCallId, null, null, null);
+                elapsedMs, rounds, agentCode, parentToolCallId, null, null, null, null, null);
     }
 
     private AgentStreamEvent(Type type, String content, String toolName, String toolCallId,
@@ -99,6 +107,19 @@ public class AgentStreamEvent {
                              Long totalCompletionTokens, String conversationId, String sessionId,
                              Long elapsedMs, Integer rounds, String agentCode, String parentToolCallId,
                              String decisionId, String hitlType, Object hitlPayload) {
+        this(type, content, toolName, toolCallId, arguments, result, success, code, message, detail,
+                pauseReason, totalPromptTokens, totalCompletionTokens, conversationId, sessionId,
+                elapsedMs, rounds, agentCode, parentToolCallId, decisionId, hitlType, hitlPayload,
+                null, null);
+    }
+
+    private AgentStreamEvent(Type type, String content, String toolName, String toolCallId,
+                             String arguments, String result, Boolean success, String code, String message,
+                             String detail, String pauseReason, Long totalPromptTokens,
+                             Long totalCompletionTokens, String conversationId, String sessionId,
+                             Long elapsedMs, Integer rounds, String agentCode, String parentToolCallId,
+                             String decisionId, String hitlType, Object hitlPayload,
+                             String blockType, Object blockPayload) {
         this.type = type;
         this.content = content;
         this.toolName = toolName;
@@ -121,6 +142,8 @@ public class AgentStreamEvent {
         this.decisionId = decisionId;
         this.hitlType = hitlType;
         this.hitlPayload = hitlPayload;
+        this.blockType = blockType;
+        this.blockPayload = blockPayload;
     }
 
     /** M-SA1：为事件附加子 Agent 溯源归属标记，返回新实例 */
@@ -128,7 +151,7 @@ public class AgentStreamEvent {
         return new AgentStreamEvent(type, content, toolName, toolCallId, arguments, result, success,
                 code, message, detail, pauseReason, totalPromptTokens, totalCompletionTokens,
                 conversationId, sessionId, elapsedMs, rounds, agentCode, parentToolCallId,
-                decisionId, hitlType, hitlPayload);
+                decisionId, hitlType, hitlPayload, blockType, blockPayload);
     }
 
     public static AgentStreamEvent thinking(String delta) {
@@ -206,5 +229,24 @@ public class AgentStreamEvent {
         return new AgentStreamEvent(Type.HITL_WITHDRAWN, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null,
                 decisionId, hitlType, hitlPayload);
+    }
+
+    /** 资料填报向导：推送 AI 预填增量到前端活跃表单卡（不创建新决策单，不触发 SUPERSEDED） */
+    public static AgentStreamEvent fillFormPrefill(String decisionId, Object hitlPayload) {
+        return new AgentStreamEvent(Type.FILL_FORM_PREFILL, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null,
+                decisionId, "FILL_FORM", hitlPayload);
+    }
+
+    /**
+     * UI_BLOCK：消息流内嵌非阻塞业务卡（不触发 PAUSED、不占用 HITL 工作台、不锁底部输入框）。
+     * 随当前 assistant 消息持久化，历史回放直接渲染，不重新触发主后端查询。
+     */
+    public static AgentStreamEvent uiBlock(String blockType, Object blockPayload,
+                                           String toolName, String toolCallId,
+                                           String conversationId, String sessionId) {
+        return new AgentStreamEvent(Type.UI_BLOCK, null, toolName, toolCallId, null, null, null,
+                null, null, null, null, null, null, conversationId, sessionId,
+                null, null, null, null, null, null, null, blockType, blockPayload);
     }
 }

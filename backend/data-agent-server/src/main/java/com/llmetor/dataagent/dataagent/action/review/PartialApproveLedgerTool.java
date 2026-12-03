@@ -234,12 +234,14 @@ public class PartialApproveLedgerTool {
             }
             String docNum = task.ledgerHeader().path("docNumber").asText("");
             String targetSummary = task.title() + (docNum.isBlank() ? "" : "（" + docNum + "）");
-            List<DecisionModels.KeyParamItem> kps = List.of(
+            // 所见即所签：逐行判定明细（通过/退回 + 意见原文）全量透出在授权卡
+            List<DecisionModels.KeyParamItem> kps = new ArrayList<>(List.of(
                     HitlToolHelper.kp("任务ID", task.taskId()),
                     HitlToolHelper.kp("判定统计", "通过 " + passCount + " 条、退回 " + rejectCount + " 条"),
                     HitlToolHelper.kp("总体意见", op),
                     HitlToolHelper.kp("影响", outcomeNote)
-            );
+            ));
+            appendRowDecisionKeyParams(kps, rowList, provided, obtainedDefault);
             String actionSummary = "台账部分通过「" + task.title() + "」（通过 " + passCount + " 条，退回 " + rejectCount + " 条）";
             HitlToolHelper.ReviewStoredPlan stored = new HitlToolHelper.ReviewStoredPlan(
                     ACTION, task.taskId(), task.ledgerId(), canonical, outcomeNote);
@@ -286,6 +288,30 @@ public class PartialApproveLedgerTool {
                 .append(issued.expiresInSeconds()).append(" 秒内有效，一次性）\n");
         sb.append("请把以上计划完整展示给用户并等待明确同意；同意后只需传 taskId + confirmToken 再次调用本工具执行。");
         return sb.toString();
+    }
+
+    /** 逐行判定透出到授权卡（所见即所签）：每行一条「通过/退回·行号 类别 → 意见」，超 20 行折叠为计数 */
+    private static void appendRowDecisionKeyParams(List<DecisionModels.KeyParamItem> kps,
+                                                   List<com.fasterxml.jackson.databind.JsonNode> rowList,
+                                                   Map<Integer, DecisionSpec> provided,
+                                                   String obtainedDefault) {
+        int rows = Math.min(rowList.size(), 20);
+        for (int i = 1; i <= rows; i++) {
+            com.fasterxml.jackson.databind.JsonNode row = rowList.get(i - 1);
+            DecisionSpec s = provided.get(i);
+            boolean pass = s == null || Boolean.TRUE.equals(s.pass());
+            String opinion = s != null && s.opinion() != null && !s.opinion().isBlank()
+                    ? s.opinion().trim()
+                    : row.path("pmOpinion").asText("");
+            if (opinion.isBlank() && pass && row.path("notApplicable").asInt(-1) == 0) {
+                opinion = obtainedDefault + "（默认）";
+            }
+            kps.add(HitlToolHelper.kp((pass ? "通过" : "退回") + "·第" + i + "行 " + row.path("category").asText(""),
+                    opinion.isBlank() ? "—" : opinion));
+        }
+        if (rowList.size() > rows) {
+            kps.add(HitlToolHelper.kp("其余行", "另有 " + (rowList.size() - rows) + " 行按通过处理"));
+        }
     }
 
     // ── 二轮：携带令牌执行 ─────────────────────────────────────────────────────
@@ -371,22 +397,24 @@ public class PartialApproveLedgerTool {
                     uid,
                     conversationId,
                     () -> restActionClient.post("/doc/ledger-process/partial-approve", reqBody, token, tenant),
-                    r -> formatPartialResult(uid, task, outcomeNote, confirmToken, conversationId, r)
+                    r -> formatPartialResult(uid, task, outcomeNote, confirmToken, conversationId, token, tenant, r)
             );
         }
         RestActionClient.ActionResult r = restActionClient.post("/doc/ledger-process/partial-approve", reqBody, token, tenant);
-        return formatPartialResult(uid, task, outcomeNote, confirmToken, conversationId, r);
+        return formatPartialResult(uid, task, outcomeNote, confirmToken, conversationId, token, tenant, r);
     }
 
     private String formatPartialResult(Long uid, ReviewSupport.ReviewTaskRef task, String outcomeNote,
-                                       String confirmToken, String conversationId, RestActionClient.ActionResult r) {
+                                       String confirmToken, String conversationId,
+                                       String token, Long tenant, RestActionClient.ActionResult r) {
         planCache.remove(confirmToken);
         if (!r.success()) {
             audit(uid, conversationId, "partial", task, confirmToken, false, r.msg());
             return "❌ 部分通过执行失败：" + r.msg();
         }
         audit(uid, conversationId, "partial", task, confirmToken, true, "executed");
-        return "✅ 部分通过完成\n- 任务 " + task.title() + "：已办结（部分通过）\n- 影响：" + outcomeNote + "\n";
+        return "✅ 部分通过完成\n- 任务 " + task.title() + "：已办结（部分通过）\n- 影响：" + outcomeNote + "\n"
+                + support.remainingTodoNote(token, tenant);
     }
 
     /** 同计划重签新令牌（现状守卫已通过、参数未变） */
