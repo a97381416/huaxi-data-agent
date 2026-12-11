@@ -125,6 +125,13 @@
             <version>${tika.version}</version>
         </dependency>
 
+        <!-- 公用文档核验包（common.docinspect）：显式锁定 PDFBox 版本对齐 Tika 2.9.2 -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>${pdfbox.version}</version>
+        </dependency>
+
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>

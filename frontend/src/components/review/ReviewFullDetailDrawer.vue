@@ -2,13 +2,13 @@
   <el-drawer
     v-model="visible"
     direction="rtl"
-    size="min(880px, 92vw)"
+    size="min(960px, 94vw)"
     append-to-body
     class="review-full-drawer"
   >
     <template #header>
       <div class="flex min-w-0 items-center gap-2">
-        <span class="shrink-0 text-[15px]">⤢</span>
+        <span class="shrink-0 text-[15px]">🧾</span>
         <div class="min-w-0">
           <div class="truncate text-[15px] font-semibold text-gray-900">台账全貌 — {{ basic.title || '审核任务' }}</div>
           <div class="truncate text-[11px] font-normal text-gray-400">
@@ -18,36 +18,42 @@
       </div>
     </template>
 
-    <div class="flex h-full flex-col gap-3">
-      <!-- 顶部锚点条 -->
-      <div class="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-white/95 px-3 py-2 backdrop-blur">
-        <button v-for="a in anchors" :key="a.key" type="button" class="rounded-md px-2 py-1 text-xs text-gray-600 hover:bg-blue-50 hover:text-blue-600" @click="scrollTo(a.key)">
-          {{ a.label }}
-        </button>
-        <span class="ml-auto text-[11px] text-gray-400">任务 ID <span class="font-mono">{{ block.taskId }}</span></span>
+    <div class="flex h-full min-h-0 flex-col">
+      <!-- Tab 栏（替代原锚点导航；一 Tab 一内容） -->
+      <div class="flex flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-gray-100 pl-2 pr-3">
+        <button
+          v-for="t in tabs"
+          :key="t.key"
+          type="button"
+          class="border-b-2 px-2.5 py-1.5 text-xs transition-colors"
+          :class="activeTab === t.key
+            ? 'border-blue-600 font-semibold text-blue-600'
+            : 'border-transparent text-gray-500 hover:text-gray-700'"
+          @click="activeTab = t.key"
+        >{{ t.label }}</button>
+        <span class="ml-auto flex items-center gap-3 text-[11px] text-gray-400">
+          <span v-if="hasRefine" class="text-blue-500">{{ refineStats.text }}</span>
+          <span>任务 ID <span class="font-mono">{{ block.taskId }}</span></span>
+        </span>
       </div>
 
-      <div ref="scrollBody" class="thin-scroll min-h-0 flex-1 space-y-3 overflow-y-auto pr-0.5">
-        <!-- ① 基础信息 -->
-        <section ref="sectionBasic" class="overflow-hidden rounded-lg border border-gray-200 bg-white">
-          <h3 class="border-b border-gray-100 bg-gray-50 px-3.5 py-2 text-xs font-semibold text-gray-700">① 基础信息</h3>
-          <div class="grid grid-cols-2 gap-x-5 gap-y-2 px-3.5 py-3 text-xs md:grid-cols-3">
+      <!-- Tab 内容区（一次只显示一个 Tab，区内自滚动） -->
+      <div class="relative min-h-0 flex-1">
+        <!-- Tab 1 基础信息 -->
+        <div v-show="activeTab === 'basic'" class="thin-scroll absolute inset-0 overflow-y-auto px-3 py-2">
+          <div class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs md:grid-cols-3">
             <div v-for="f in basicFields" :key="f.label" class="flex min-w-0 gap-1.5">
-              <span class="shrink-0 text-gray-400">{{ f.label }}：</span>
+              <span class="w-16 shrink-0 text-gray-400">{{ f.label }}</span>
               <span class="min-w-0 truncate font-medium text-gray-800" :title="f.value">{{ f.value || '—' }}</span>
             </div>
           </div>
-        </section>
+        </div>
 
-        <!-- ② 文件填报信息 -->
-        <section ref="sectionFiles" class="overflow-hidden rounded-lg border border-gray-200 bg-white">
-          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 bg-gray-50 px-3.5 py-2">
-            <h3 class="text-xs font-semibold text-gray-700">② 文件填报信息</h3>
-            <span class="text-[11px] text-gray-400">共 {{ allRows.length }} 项 · 已取得 {{ statusCount('已取得') }} · 空缺 {{ statusCount('空缺') }} · 退回 {{ returnedCount }}</span>
-          </div>
-          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 bg-gray-50/60 px-3.5 py-2">
+        <!-- Tab 2 文件填报信息 -->
+        <div v-show="activeTab === 'files'" class="thin-scroll absolute inset-0 overflow-y-auto px-3 py-2">
+          <div class="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1.5">
             <div class="flex flex-wrap items-center gap-2">
-              <el-input v-model="keyword" size="small" placeholder="搜索类别 / 文件 / 摘要" clearable class="w-[200px]" />
+              <el-input v-model="keyword" size="small" placeholder="搜索类别 / 文件 / 摘要" clearable class="w-[190px]" />
               <button
                 v-for="f in fileFilters"
                 :key="f.value"
@@ -58,16 +64,18 @@
               >{{ f.label }}</button>
             </div>
             <div class="flex items-center gap-2 text-[11px]">
+              <span class="text-gray-400">共 {{ allRows.length }} 项 · 已取得 {{ statusCount('已取得') }} · 空缺 {{ statusCount('空缺') }} · 退回 {{ returnedCount }}</span>
+              <span class="text-gray-200">|</span>
               <button type="button" class="text-blue-600 hover:underline" @click="setAllNodes(true)">全部展开</button>
               <button type="button" class="text-blue-600 hover:underline" @click="setAllNodes(false)">全部收起</button>
             </div>
           </div>
 
-          <div class="space-y-2 p-3">
-            <div v-for="group in visibleGroups" :key="group.key" class="overflow-hidden rounded-lg border border-gray-200">
+          <div class="space-y-1.5">
+            <div v-for="group in visibleGroups" :key="group.key" class="overflow-hidden rounded-lg border border-gray-200 bg-white">
               <button
                 type="button"
-                class="flex w-full items-center justify-between gap-2 border-b border-gray-100 bg-gray-50 px-3 py-2 text-left hover:bg-gray-100"
+                class="flex w-full items-center justify-between gap-2 border-b border-gray-100 bg-gray-50 px-3 py-1.5 text-left hover:bg-gray-100"
                 @click="toggleNode(group.key)"
               >
                 <span class="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-gray-800">
@@ -82,9 +90,10 @@
                 <table class="w-full table-fixed border-collapse text-xs">
                   <colgroup>
                     <col class="w-8" />
-                    <col class="w-[22%]" />
-                    <col class="w-14" />
                     <col class="w-[20%]" />
+                    <col class="w-14" />
+                    <col class="w-16" />
+                    <col class="w-[18%]" />
                     <col />
                     <col class="w-16" />
                   </colgroup>
@@ -92,6 +101,7 @@
                     <tr class="bg-white text-left text-gray-400">
                       <th class="px-2 py-1.5 font-medium">#</th>
                       <th class="px-2 py-1.5 font-medium">文件类别</th>
+                      <th class="px-2 py-1.5 font-medium">预审灯色</th>
                       <th class="px-2 py-1.5 font-medium">状态</th>
                       <th class="px-2 py-1.5 font-medium">附件</th>
                       <th class="px-2 py-1.5 font-medium">摘要</th>
@@ -104,6 +114,14 @@
                       <td class="px-2 py-1.5">
                         <div class="break-words font-medium text-gray-800">{{ row.category || '—' }}</div>
                         <div v-if="row.returned" class="mt-0.5 inline-flex rounded bg-red-50 px-1 text-[10px] text-red-600">上次退回</div>
+                      </td>
+                      <td class="px-2 py-1.5">
+                        <span
+                          v-if="row.lightColor"
+                          class="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[10px]"
+                          :class="lightChipClass(row.lightColor)"
+                        >{{ lightLabel(row.lightColor) }}</span>
+                        <span v-else class="text-gray-300">—</span>
                       </td>
                       <td class="px-2 py-1.5"><span :class="statusTextClass(row.statusLabel)">{{ row.statusLabel }}</span></td>
                       <td class="px-2 py-1.5">
@@ -124,30 +142,45 @@
             </div>
             <el-empty v-if="!visibleGroups.length" description="没有符合条件的文件条目" :image-size="60" />
           </div>
-        </section>
+        </div>
 
-        <!-- ③ 审批日志 -->
-        <section ref="sectionLogs" class="overflow-hidden rounded-lg border border-gray-200 bg-white">
-          <h3 class="border-b border-gray-100 bg-gray-50 px-3.5 py-2 text-xs font-semibold text-gray-700">③ 审批日志</h3>
-          <div class="px-3.5 py-3">
-            <div v-if="!auditLogs.length" class="text-xs text-gray-400">暂无审批留痕</div>
-            <div v-else class="space-y-2">
-              <div v-for="(log, li) in auditLogs" :key="li" class="flex items-start gap-2 text-xs">
-                <span class="w-32 shrink-0 font-mono text-[11px] text-gray-400">{{ log.time || '—' }}</span>
-                <span class="min-w-0 break-words text-gray-700">
-                  {{ log.node || '—' }} · {{ log.assignee || '—' }}：
-                  <span :class="traceStatusClass(log.status)">{{ log.status }}</span>
-                  <span v-if="log.opinion">——「{{ log.opinion }}」</span>
-                </span>
-              </div>
+        <!-- Tab 3 审批日志 -->
+        <div v-show="activeTab === 'logs'" class="thin-scroll absolute inset-0 overflow-y-auto px-3 py-2">
+          <div v-if="!auditLogs.length" class="text-xs text-gray-400">暂无审批留痕</div>
+          <div v-else class="space-y-1">
+            <div v-for="(log, li) in auditLogs" :key="li" class="flex items-start gap-2 text-xs">
+              <span class="w-32 shrink-0 font-mono text-[11px] text-gray-400">{{ log.time || '—' }}</span>
+              <span class="min-w-0 break-words text-gray-700">
+                {{ log.node || '—' }} · {{ log.assignee || '—' }}：
+                <span :class="traceStatusClass(log.status)">{{ log.status }}</span>
+                <span v-if="log.opinion">——「{{ log.opinion }}」</span>
+              </span>
             </div>
           </div>
-        </section>
+        </div>
+
+        <!-- Tab 4 🔧 精修判定（仅预审完成且有可判定行时出现；确认后回填拟办方案并关抽屉） -->
+        <div v-if="hasRefine" v-show="activeTab === 'refine'" class="absolute inset-0 px-3 py-2">
+          <ReviewRefinePanel
+            ref="refinePanelRef"
+            :rows="refineRows"
+            :initial-decisions="refineInitialDecisions"
+            @confirm="onRefinePanelConfirm"
+            @stats="refineStats = $event"
+          />
+        </div>
       </div>
     </div>
 
     <template #footer>
-      <div class="flex items-center justify-end">
+      <div v-if="isRefineTab" class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-[11px] text-gray-400">统计覆盖全部条目（重点项 + 其余正常项）；退回行意见必填且不得为同意话术</span>
+        <div class="flex items-center gap-2">
+          <el-button size="small" @click="visible = false">取消</el-button>
+          <el-button size="small" type="primary" @click="refinePanelRef?.submit()">✓ 确认精修并回填拟办方案</el-button>
+        </div>
+      </div>
+      <div v-else class="flex items-center justify-end">
         <el-button size="small" @click="visible = false">关闭</el-button>
       </div>
     </template>
@@ -165,12 +198,25 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import ReviewExtraFieldsDrawer from './ReviewExtraFieldsDrawer.vue'
+import ReviewRefinePanel from './ReviewRefinePanel.vue'
 
+/**
+ * 台账全貌合并抽屉（2026-12-08 改版）：
+ * 原锚点导航升级为真正的 Tab 页（基础信息 / 文件填报 / 审批日志），
+ * 「抽屉精修」整体并入为 🔧 精修判定 Tab（复用 ReviewRefinePanel，
+ * 卡片「抽屉精修」按钮直接落本 Tab，不再弹第二个抽屉）。
+ * Footer 随 Tab 切换：精修 Tab 出确认/取消，其余 Tab 仅关闭。
+ */
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
-  block: { type: Object, default: () => ({}) }
+  block: { type: Object, default: () => ({}) },
+  /** 打开时默认落点：'basic'（台账全貌入口）| 'refine'（卡片抽屉精修入口） */
+  initialTab: { type: String, default: 'basic' },
+  /** 精修 Tab 数据（带 _zone 的预审条目；空=不显示精修 Tab） */
+  refineRows: { type: Array, default: () => [] },
+  refineInitialDecisions: { type: Object, default: () => ({}) }
 })
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits(['update:modelValue', 'refine-confirm'])
 
 const visible = computed({
   get: () => props.modelValue,
@@ -196,18 +242,27 @@ const returnedCount = computed(() => allRows.value.filter((r) => r.returned).len
 const keyword = ref('')
 const fileFilter = ref('all')
 const nodeOpen = reactive({})
-const scrollBody = ref(null)
-const sectionBasic = ref(null)
-const sectionFiles = ref(null)
-const sectionLogs = ref(null)
 const extraVisible = ref(false)
 const extraIndex = ref(0)
+const activeTab = ref('basic')
+const refinePanelRef = ref(null)
+const refineStats = ref({ pass: 0, reject: 0, text: '' })
 
-const anchors = [
-  { key: 'basic', label: '① 基础信息' },
-  { key: 'files', label: '② 文件填报信息' },
-  { key: 'logs', label: '③ 审批日志' }
-]
+/** 精修 Tab 显隐：仅预审完成且有带 _zone 的可判定行时出现 */
+const hasRefine = computed(() => props.refineRows.some((r) => r._zone === 'focus' || r._zone === 'normal'))
+const isRefineTab = computed(() => activeTab.value === 'refine' && hasRefine.value)
+
+const tabs = computed(() => {
+  const t = [
+    { key: 'basic', label: '基础信息' },
+    { key: 'files', label: `文件填报 ${allRows.value.length}` },
+    { key: 'logs', label: `审批日志 ${auditLogs.value.length}` }
+  ]
+  if (hasRefine.value) {
+    t.push({ key: 'refine', label: `🔧 精修判定 ${props.refineRows.length}` })
+  }
+  return t
+})
 
 const fileFilters = computed(() => [
   { value: 'all', label: `全部 ${allRows.value.length}`, activeCls: 'border-blue-200 bg-blue-50 font-semibold text-blue-600' },
@@ -259,12 +314,15 @@ const basicFields = computed(() => {
   ]
 })
 
-// 打开时按异常节点默认展开
+// 打开时：落默认 Tab（评审决议：台账全貌入口默认「基础信息」）+ 重置精修面板 + 按异常节点展开
 watch(visible, (v) => {
   if (!v) return
+  activeTab.value = props.initialTab === 'refine' && hasRefine.value ? 'refine' : 'basic'
   nodeOpenInit()
+  if (hasRefine.value) {
+    refinePanelRef.value?.init()
+  }
 })
-watch(nodes, () => { if (visible.value) nodeOpenInit() }, { deep: false })
 
 function nodeOpenInit() {
   for (const group of nodes.value) {
@@ -289,6 +347,20 @@ function statusTextClass(label) {
   if (label === '不涉及') return 'text-gray-500'
   return 'text-gray-400'
 }
+function lightChipClass(color) {
+  const c = String(color || '').toUpperCase()
+  if (c === 'GREEN') return 'bg-emerald-50 text-emerald-600'
+  if (c === 'YELLOW') return 'bg-amber-50 text-amber-600'
+  if (c === 'RED') return 'bg-red-50 text-red-600'
+  return 'bg-gray-100 text-gray-500'
+}
+function lightLabel(color) {
+  const c = String(color || '').toUpperCase()
+  if (c === 'GREEN') return '🟢 绿灯'
+  if (c === 'YELLOW') return '🟡 黄灯'
+  if (c === 'RED') return '🔴 红灯'
+  return '预审'
+}
 function traceStatusClass(status) {
   if (status === '通过') return 'text-emerald-600'
   if (status === '驳回') return 'text-red-600'
@@ -296,15 +368,16 @@ function traceStatusClass(status) {
   return 'text-gray-400'
 }
 
-function scrollTo(key) {
-  const el = key === 'basic' ? sectionBasic.value : key === 'files' ? sectionFiles.value : sectionLogs.value
-  el?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
-}
-
 function emitDetail(row) {
   const idx = allRows.value.findIndex((r) => r.entryId === row.entryId && r.rowNo === row.rowNo)
   extraIndex.value = Math.max(0, idx)
   extraVisible.value = true
+}
+
+/** 精修面板确认：回填事件上抛给详情卡（onRefineConfirm 落草稿）并关抽屉（评审决议：回卡片） */
+function onRefinePanelConfirm(payload) {
+  emit('refine-confirm', payload)
+  visible.value = false
 }
 
 nodeOpenInit()

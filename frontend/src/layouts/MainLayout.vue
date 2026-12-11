@@ -90,11 +90,14 @@ const avatarText = computed(
 /** 顶栏 Tab：admin 专属管理页仅 admin 可见（用户管理/评测报告暂不进菜单，URL 仍可达） */
 const navTabs = computed(() => {
   const tabs = [{ path: '/chat', label: '智能对话' }]
+  // 独立「链路追踪」一级菜单：普通用户可见（仅本人数据），管理员显示全员视角
+  tabs.push({ path: '/traces', label: userStore.isAdmin ? '链路追踪' : '我的链路追踪' })
   if (userStore.isAdmin) {
     // tabs.push({ path: '/users', label: '用户管理' })
     tabs.push({ path: '/skills', label: '技能管理' })
     tabs.push({ path: '/mcp', label: 'MCP 服务' })
     tabs.push({ path: '/models', label: '模型管理' })
+    tabs.push({ path: '/review-rules', label: '预审规则' })
     tabs.push({ path: '/memory', label: '记忆中心' })
     // tabs.push({ path: '/eval', label: '评测报告' })
     tabs.push({ path: '/monitor', label: '监控中心' })
@@ -102,17 +105,19 @@ const navTabs = computed(() => {
   return tabs
 })
 
-/** Tab 选中态：精确匹配；监控中心子页（/monitor/*）都算选中 */
+/** Tab 选中态：精确匹配；监控中心子页（/monitor/*）与链路追踪详情（/traces/*）都算选中 */
 function isTabActive(path) {
   if (path === '/monitor') return route.path.startsWith('/monitor')
+  if (path === '/traces') return route.path.startsWith('/traces')
   return route.path === path
 }
 
-/** 全出血页面（去外边距铺满）：对话工作台 + 管理页表格 + 监控中心（全高页，滚动发生在页内） */
+/** 全出血页面（去外边距铺满）：对话工作台 + 管理页表格 + 监控中心 + 链路追踪（全高页，滚动发生在页内） */
 const isFlushRoute = computed(
   () =>
-    ['/chat', '/mcp', '/skills', '/models', '/memory', '/test/multi-agent-ui'].includes(route.path) ||
-    route.path.startsWith('/monitor')
+    ['/chat', '/mcp', '/skills', '/models', '/memory', '/review-rules', '/test/multi-agent-ui'].includes(route.path) ||
+    route.path.startsWith('/monitor') ||
+    route.path.startsWith('/traces')
 )
 
 // 进入主框架时刷新一次用户信息（M0 验收：/auth/me 返回角色/部门/档案）；

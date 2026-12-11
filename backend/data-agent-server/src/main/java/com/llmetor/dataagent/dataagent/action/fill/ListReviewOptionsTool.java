@@ -43,10 +43,13 @@ public class ListReviewOptionsTool {
         this.contextSupport = contextSupport;
     }
 
+    public static final int USER_DEFAULT_PAGE_SIZE = 20;
+    public static final int USER_MAX_PAGE_SIZE = 50;
+
     @Tool(name = "listReviewOptions",
-            description = "提审/重提的选人辅助（三级选人协议）：①查常用审核人推荐→不传参（返回常用Top1默认+部门列表）；" +
+            description = "提审/重提的选人辅助（三级选人协议，支持人员分页）：①查常用审核人推荐→不传参（返回常用Top1默认+部门列表）；" +
                     "②用户点名姓名→传 userNameKeyword 全局按姓名反查人员ID（唯一命中可直接当审核人）；" +
-                    "③按部门选人→传 deptId 查该部门人员（部门ID来自不传参时的部门清单）。" +
+                    "③按部门选人→传 deptId 查该部门人员（支持 pageNo/pageSize 分页，默认 20 条，最大 50 条）。" +
                     "projectIdOrName/subStageIdOrNameOrCode 仅①模式需要；userNameKeyword 模式独立调用、无需项目上下文。")
     public String listReviewOptions(
             @ToolParam(description = "项目名称或项目ID（①常用推荐模式必传；②姓名反查/③部门人员模式不用传）", required = false)
@@ -57,6 +60,10 @@ public class ListReviewOptionsTool {
             String userNameKeyword,
             @ToolParam(description = "可选部门ID：传入时返回该部门人员列表（来自部门列表返回的 ID）", required = false)
             String deptId,
+            @ToolParam(description = "可选：人员分页页码，从 1 开始（默认 1，仅查人模式生效）", required = false)
+            Integer pageNo,
+            @ToolParam(description = "可选：人员每页条数（默认 20，最大 50，仅查人模式生效）", required = false)
+            Integer pageSize,
             @ToolParam(description = "用户身份标识，由框架自动注入真实值", required = false) String userId,
             @ToolParam(description = "访问令牌，由框架自动注入真实值", required = false) String token,
             @ToolParam(description = "租户标识，由框架自动注入真实值", required = false) String tenantId,
@@ -67,11 +74,13 @@ public class ListReviewOptionsTool {
             return "❌ 未获取到当前用户身份，请让用户重新登录后再试。";
         }
         Long tenant = FillContextSupport.parseLong(tenantId);
+        int safePageNo = (pageNo == null || pageNo < 1) ? 1 : pageNo;
+        int safePageSize = (pageSize == null || pageSize <= 0) ? USER_DEFAULT_PAGE_SIZE : Math.min(pageSize, USER_MAX_PAGE_SIZE);
 
         try {
             // ② 姓名反查模式：全局按昵称模糊匹配（不依赖项目/阶段上下文，可叠加部门过滤）
             if (userNameKeyword != null && !userNameKeyword.isBlank()) {
-                return reverseLookupUsers(userNameKeyword.trim(), deptId, uid, token, tenant, conversationId);
+                return reverseLookupUsers(userNameKeyword.trim(), deptId, safePageNo, safePageSize, uid, token, tenant, conversationId);
             }
             // ①③ 模式需要项目/阶段上下文
             if (isBlank(projectIdOrName) || isBlank(subStageIdOrNameOrCode)) {
@@ -185,18 +194,24 @@ public class ListReviewOptionsTool {
                 sb.append("…等共 ").append(deptCnt).append(" 个部门\n");
             }
 
-            // 可选：按部门查人员（对话兜底：用户点名部门时列出该部门可选审核人）
+            // 可选：按部门分页查人员（对话兜底：用户点名部门时列出该部门可选审核人，透传 pageNo/pageSize）
             if (deptId != null && !deptId.isBlank()) {
                 RestActionClient.ActionResult ur = restActionClient.get(
                         "/system/user/page-for-ignore-auth",
-                        FillContextSupport.query("deptId", deptId.trim(), "pageNo", "1", "pageSize", "100"),
+                        FillContextSupport.query("deptId", deptId.trim(),
+                                "pageNo", String.valueOf(safePageNo),
+                                "pageSize", String.valueOf(safePageSize)),
                         token, tenant);
                 requireOk(ur, "查询部门人员");
-                sb.append("\n### 部门人员（deptId=").append(deptId.trim()).append("）\n");
                 JsonNode listNode = ur.data().path("list");
+                long totalUsers = ur.data().path("total").asLong(listNode.isArray() ? listNode.size() : 0);
                 if (listNode.isMissingNode() || !listNode.isArray() || listNode.isEmpty()) {
                     listNode = ur.data();
                 }
+                int totalPages = totalUsers <= 0 ? 1 : (int) Math.max(1L, (totalUsers + safePageSize - 1) / safePageSize);
+                sb.append("\n### 部门人员（deptId=").append(deptId.trim())
+                        .append("，共 ").append(totalUsers).append(" 人｜第 ")
+                        .append(safePageNo).append("/").append(totalPages).append(" 页）\n");
                 int userCnt = 0;
                 for (JsonNode u : listNode) {
                     userCnt++;
@@ -206,7 +221,10 @@ public class ListReviewOptionsTool {
                             .append("（ID:").append(u.path("id").asText()).append("）\n");
                 }
                 if (userCnt == 0) {
-                    sb.append("- （该部门暂无人员）\n");
+                    sb.append("- （该部门当前页暂无人员）\n");
+                } else if (safePageNo < totalPages) {
+                    sb.append("- （还有更多人员，可传 pageNo=").append(safePageNo + 1)
+                            .append(" 翻页，或直接传 userNameKeyword 按姓名搜索）\n");
                 }
             }
 
@@ -228,16 +246,24 @@ public class ListReviewOptionsTool {
         }
     }
 
+    /** 兼容既有 8 参调用（无 @Tool 注解） */
+    public String listReviewOptions(String projectIdOrName, String subStageIdOrNameOrCode,
+                                    String userNameKeyword, String deptId,
+                                    String userId, String token, String tenantId, String conversationId) {
+        return listReviewOptions(projectIdOrName, subStageIdOrNameOrCode, userNameKeyword, deptId,
+                null, null, userId, token, tenantId, conversationId);
+    }
+
     /**
-     * ② 姓名全局反查：/system/user/page-for-ignore-auth?nickname=（可叠加 deptId）。
+     * ② 姓名全局反查：/system/user/page-for-ignore-auth?nickname=（可叠加 deptId，透传 pageNo/pageSize）。
      * 唯一命中 → 给可直接使用的审核人 ID；多命中 → 候选清单；无命中 → 引导换关键词或走部门选人。
      */
-    private String reverseLookupUsers(String keyword, String deptId, Long uid,
+    private String reverseLookupUsers(String keyword, String deptId, int pageNo, int pageSize, Long uid,
                                       String token, Long tenant, String conversationId) {
         java.util.LinkedHashMap<String, String> params = new java.util.LinkedHashMap<>();
         params.put("nickname", keyword);
-        params.put("pageNo", "1");
-        params.put("pageSize", "20");
+        params.put("pageNo", String.valueOf(pageNo));
+        params.put("pageSize", String.valueOf(pageSize));
         if (deptId != null && !deptId.isBlank()) {
             params.put("deptId", deptId.trim());
         }
@@ -245,6 +271,7 @@ public class ListReviewOptionsTool {
                 "/system/user/page-for-ignore-auth", params, token, tenant);
         requireOk(r, "按姓名反查人员");
         JsonNode list = r.data().path("list");
+        long total = r.data().path("total").asLong(list.isArray() ? list.size() : 0);
         if (list.isMissingNode() || !list.isArray()) {
             list = r.data();
         }
@@ -263,11 +290,11 @@ public class ListReviewOptionsTool {
                 .conversationId(conversationId).userId(uid)
                 .tool("listReviewOptions").action("lookup")
                 .businessObject("user:" + keyword + (deptId != null && !deptId.isBlank() ? "/dept:" + deptId : "")
-                        + "/hits:" + labels.size())
+                        + "/hits:" + labels.size() + "/total:" + total)
                 .success(true)
                 .build());
 
-        if (labels.size() == 1) {
+        if (labels.size() == 1 && total <= 1 && pageNo == 1) {
             return "✅ 唯一命中：" + labels.get(0)
                     + "\n可直接作为审核人：把该 ID 传入 submitLedgerForReview/resubmitLedger 的 assigneeIds。";
         }
@@ -275,10 +302,15 @@ public class ListReviewOptionsTool {
             return "❌ 未找到姓名含「" + keyword + "」的人员。可尝试：用完整姓名重试；" +
                     "或调本工具（不带 userNameKeyword）查看部门清单后传 deptId 按部门选人。";
         }
-        StringBuilder sb = new StringBuilder("共 ").append(labels.size())
-                .append(" 人姓名含「").append(keyword).append("」，请让用户指认：\n");
+        int totalPages = total <= 0 ? 1 : (int) Math.max(1L, (total + pageSize - 1) / pageSize);
+        StringBuilder sb = new StringBuilder("共 ").append(Math.max(total, labels.size()))
+                .append(" 人姓名含「").append(keyword).append("」（第 ").append(pageNo).append("/")
+                .append(totalPages).append(" 页），请让用户指认：\n");
         for (String label : labels) {
             sb.append("- ").append(label).append('\n');
+        }
+        if (pageNo < totalPages) {
+            sb.append("还有更多人员，可传 pageNo=").append(pageNo + 1).append(" 查看下一页或输入更完整姓名。\n");
         }
         sb.append("确定后以对应 ID 作为 assigneeIds 重新发起提审/重提首轮。");
         return sb.toString();
@@ -295,7 +327,7 @@ public class ListReviewOptionsTool {
         try {
             RestActionClient.ActionResult ur = restActionClient.get(
                     "/system/user/page-for-ignore-auth",
-                    FillContextSupport.query("pageNo", "1", "pageSize", "50"),
+                    FillContextSupport.query("pageNo", "1", "pageSize", String.valueOf(USER_DEFAULT_PAGE_SIZE)),
                     token, tenant);
             if (ur.success() && ur.data() != null) {
                 collectUsers(extractUserList(ur.data()), "", deptNameById, byId);

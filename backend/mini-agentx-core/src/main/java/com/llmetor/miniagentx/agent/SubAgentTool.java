@@ -146,6 +146,7 @@ public class SubAgentTool implements ToolCallback {
                 .rootConversationId(rootConvId)
                 .parentSessionId(parentSessionId)
                 .parentToolCallId(parentToolCallId)
+                .appendTurnTime(parentParams != null && parentParams.isAppendTurnTime())
                 .build();
 
         Object lock = SUB_LOCKS.computeIfAbsent(subConvId, k -> new Object());

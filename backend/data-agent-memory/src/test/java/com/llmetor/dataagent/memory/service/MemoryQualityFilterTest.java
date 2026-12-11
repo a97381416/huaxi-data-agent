@@ -40,4 +40,15 @@ class MemoryQualityFilterTest {
         // 4 个星号的 Markdown 分割线不应误判为脱敏符
         assertTrue(MemoryQualityFilter.isValidAtomCandidate("常用格式含 **** 分割线规范"));
     }
+
+    @Test
+    void sanitizeStripsTurnTimeTagBeforeFilteringTrivialMessages() {
+        List<Message> msgs = List.of(
+                new UserMessage("好的\n\n[当前时刻：2026-12-09 14:45:49]"),
+                new UserMessage("以后列表按办结时间倒序\n\n[当前时刻：2026-12-09 14:46:10]")
+        );
+        List<String> lines = MemoryQualityFilter.sanitizeForDistill(msgs);
+        assertEquals(1, lines.size());
+        assertEquals("[用户] 以后列表按办结时间倒序", lines.get(0));
+    }
 }

@@ -1,11 +1,21 @@
 <template>
   <div class="json-tree font-mono text-xs leading-5">
-    <JsonNode :value="root" :name="rootKey" :depth="0" :expand-depth="expandDepth" :preview="longTextPreview" />
+    <JsonNode
+      :value="root"
+      :name="rootKey"
+      :depth="0"
+      :expand-depth="expandDepth"
+      :preview="longTextPreview"
+      :expand-control-version="expandControlVersion"
+      :expand-all-mode="expandAllMode"
+      :search-keyword="searchKeyword"
+    />
   </div>
 </template>
 
 <script setup>
-import { computed, h, defineComponent, ref } from 'vue'
+import { computed, h, defineComponent, ref, watch } from 'vue'
+import { BIGINT_SENTINEL_PREFIX } from '@/utils/jsonFormat'
 
 /**
  * JSON 树查看器（T4.3，设计 §6.4 ③）：懒解析 + 默认只展开 2 层，
@@ -19,6 +29,11 @@ const props = defineProps({
   data: { type: null, default: undefined },
   rootKey: { type: String, default: 'root' },
   expandDepth: { type: Number, default: 2 },
+  /** 外部批量控制展开/折叠信号（版本号递增触发） */
+  expandControlVersion: { type: Number, default: 0 },
+  expandAllMode: { type: Boolean, default: true },
+  /** 关键字高亮与匹配过滤 */
+  searchKeyword: { type: String, default: '' },
   /**
    * 长字符串「点击展开」回调（可选）：传入后点击不再行内展开，
    * 改为触发回调（2026-11-19 评审反馈：统一弹窗渲染 MD）。参数 = (全文, 字段名)
@@ -46,10 +61,23 @@ const JsonNode = defineComponent({
     name: { type: String, default: '' },
     depth: { type: Number, default: 0 },
     expandDepth: { type: Number, default: 2 },
-    preview: { type: Function, default: null }
+    preview: { type: Function, default: null },
+    expandControlVersion: { type: Number, default: 0 },
+    expandAllMode: { type: Boolean, default: true },
+    searchKeyword: { type: String, default: '' }
   },
   setup(nodeProps) {
-    return () => renderValue(nodeProps.value, nodeProps.name, nodeProps.depth, nodeProps.expandDepth, nodeProps.preview)
+    return () =>
+      renderValue(
+        nodeProps.value,
+        nodeProps.name,
+        nodeProps.depth,
+        nodeProps.expandDepth,
+        nodeProps.preview,
+        nodeProps.expandControlVersion,
+        nodeProps.expandAllMode,
+        nodeProps.searchKeyword
+      )
   }
 })
 
@@ -59,11 +87,26 @@ function kindOf(v) {
   return typeof v
 }
 
-function renderValue(value, name, depth, expandDepth, preview) {
+function renderHighlightedText(text, keyword) {
+  const s = String(text)
+  const kw = (keyword || '').trim()
+  if (!kw) return s
+  const lower = s.toLowerCase()
+  const target = kw.toLowerCase()
+  const idx = lower.indexOf(target)
+  if (idx < 0) return s
+  return [
+    s.slice(0, idx),
+    h('mark', { class: 'rounded bg-amber-200/80 px-0.5 text-gray-900' }, s.slice(idx, idx + kw.length)),
+    s.slice(idx + kw.length)
+  ]
+}
+
+function renderValue(value, name, depth, expandDepth, preview, expandControlVersion, expandAllMode, searchKeyword) {
   const kind = kindOf(value)
   const keyLabel = name
     ? h('span', { class: 'text-purple-600' }, [
-        name,
+        renderHighlightedText(name, searchKeyword),
         h('span', { class: 'text-gray-400' }, ': ')
       ])
     : null
@@ -81,24 +124,34 @@ function renderValue(value, name, depth, expandDepth, preview) {
       expandedDefault,
       depth,
       expandDepth,
-      preview
+      preview,
+      expandControlVersion,
+      expandAllMode,
+      searchKeyword
     })
   }
   if (kind === 'string') {
+    if (value.startsWith(BIGINT_SENTINEL_PREFIX)) {
+      const numLiteral = value.slice(BIGINT_SENTINEL_PREFIX.length)
+      return h('div', { class: 'pl-2' }, [
+        keyLabel,
+        h('span', { class: 'text-blue-700' }, renderHighlightedText(numLiteral, searchKeyword))
+      ])
+    }
     const long = value.length > CHAR_LIMIT
     if (!long) {
       return h('div', { class: 'pl-2' }, [
         keyLabel,
-        h('span', { class: 'text-green-700' }, JSON.stringify(value))
+        h('span', { class: 'text-green-700' }, renderHighlightedText(JSON.stringify(value), searchKeyword))
       ])
     }
-    return h(JsonLongString, { keyLabel, text: value, name, preview })
+    return h(JsonLongString, { keyLabel, text: value, name, preview, searchKeyword })
   }
   const cls = kind === 'number' ? 'text-blue-700'
     : kind === 'boolean' ? 'text-orange-600'
     : 'text-gray-400'
   const text = kind === 'null' ? 'null' : kind === 'undefined' ? 'undefined' : String(value)
-  return h('div', { class: 'pl-2' }, [keyLabel, h('span', { class: cls }, text)])
+  return h('div', { class: 'pl-2' }, [keyLabel, h('span', { class: cls }, renderHighlightedText(text, searchKeyword))])
 }
 
 /** 可折叠分支（对象/数组） */
@@ -112,11 +165,22 @@ const JsonBranch = defineComponent({
     expandedDefault: Boolean,
     depth: { type: Number, default: 0 },
     expandDepth: { type: Number, default: 2 },
-    preview: { type: Function, default: null }
+    preview: { type: Function, default: null },
+    expandControlVersion: { type: Number, default: 0 },
+    expandAllMode: { type: Boolean, default: true },
+    searchKeyword: { type: String, default: '' }
   },
   setup(branchProps) {
     // 必须用 ref：普通变量无响应式，toggle 改值不会触发重渲染（点击展开会失效）
     const expanded = ref(branchProps.expandedDefault)
+    watch(
+      () => branchProps.expandControlVersion,
+      (v) => {
+        if (v > 0) {
+          expanded.value = branchProps.expandAllMode
+        }
+      }
+    )
     return () => {
       const open = String.fromCharCode(branchProps.isBracket ? 91 : 123)
       const close = String.fromCharCode(branchProps.isBracket ? 93 : 125)
@@ -132,11 +196,14 @@ const JsonBranch = defineComponent({
         // 折叠态：预览前 N 条
         const preview = branchProps.entries.slice(0, PREVIEW_LIMIT).map(([k, v], i) => {
           const kind = kindOf(v)
+          const isBigIntStr = kind === 'string' && v.startsWith(BIGINT_SENTINEL_PREFIX)
           const label = kind === 'object' || kind === 'array'
             ? (kind === 'array' ? `[${v.length}]` : `{${Object.keys(v).length}}`)
+            : isBigIntStr ? v.slice(BIGINT_SENTINEL_PREFIX.length)
             : kind === 'string' ? truncated(String(v), 30)
             : String(v)
-          const color = kind === 'string' ? 'text-green-700'
+          const color = isBigIntStr ? 'text-blue-700'
+            : kind === 'string' ? 'text-green-700'
             : kind === 'object' || kind === 'array' ? 'text-gray-500' : 'text-blue-700'
           return h('span', { key: i, class: color }, [
             branchProps.isBracket ? '' : k + ': ',
@@ -162,7 +229,18 @@ const JsonBranch = defineComponent({
         h(
           'div',
           { class: 'pl-4 border-l border-dashed border-gray-200 ml-1' },
-          branchProps.entries.map(([k, v]) => renderValue(v, k, branchProps.depth + 1, branchProps.expandDepth, branchProps.preview))
+          branchProps.entries.map(([k, v]) =>
+            renderValue(
+              v,
+              k,
+              branchProps.depth + 1,
+              branchProps.expandDepth,
+              branchProps.preview,
+              branchProps.expandControlVersion,
+              branchProps.expandAllMode,
+              branchProps.searchKeyword
+            )
+          )
         ),
         h('span', { class: 'text-gray-500' }, close)
       ])
@@ -177,7 +255,8 @@ const JsonLongString = defineComponent({
     keyLabel: { default: null },
     text: { type: String, required: true },
     name: { type: String, default: '' },
-    preview: { type: Function, default: null }
+    preview: { type: Function, default: null },
+    searchKeyword: { type: String, default: '' }
   },
   setup(longProps) {
     const expanded = ref(false)
@@ -201,9 +280,9 @@ const JsonLongString = defineComponent({
         longProps.keyLabel,
         toggle,
         expanded.value
-          ? h('span', { class: 'whitespace-pre-wrap break-all text-green-700' }, JSON.stringify(longProps.text))
+          ? h('span', { class: 'whitespace-pre-wrap break-all text-green-700' }, renderHighlightedText(JSON.stringify(longProps.text), longProps.searchKeyword))
           : h('span', { class: 'text-green-700' }, [
-              JSON.stringify(truncated(longProps.text, CHAR_LIMIT)),
+              renderHighlightedText(JSON.stringify(truncated(longProps.text, CHAR_LIMIT)), longProps.searchKeyword),
               h('span', { class: 'ml-1 text-gray-400' }, `（${longProps.text.length} 字符，点击展开）`)
             ])
       ])

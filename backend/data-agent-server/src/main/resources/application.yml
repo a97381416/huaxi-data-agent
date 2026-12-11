@@ -48,10 +48,10 @@ data-agent:
     read-retry-times: 1        # 读（GET）网络异常/5xx 重试次数；写（POST/PUT/DELETE）一律不重试（幂等性未知）
     permission-cache-ttl-ms: 30000   # 功能权限本地缓存（口径对齐 HuaxiAuthFilter token 缓存 30s）
     confirm-token-ttl-seconds: 300   # 高危操作确认令牌有效期（一次性，绑定 userId+action+payload 哈希）
-  hitl:                        # HITL 交互卡片等待与有效期配置（统一对齐 30 分钟长窗口，取消短期 60s 挂起切分）
+  hitl:                        # HITL 交互卡片等待与有效期配置（统一对齐 30 分钟长窗口，取消短期 60s 窗口）
     default-ttl-minutes: 30
     inline-await-seconds: 1800
-    soft-await-seconds: 60     # 仅用于 AskUserQuestionTool(required=false) 可选轻量澄清自动跳过
+    soft-await-seconds: 1800   # 取消 60s 短超时，可选轻量澄清卡同样对齐最大 30 分钟等待窗口
   agent-eval:
     # M8 评测体系：裁判/诊断模型名（默认跟主模型同款；temperature 固定 0 保证可复现，
     # 读超时 judge 120s / diagnose 300s 写死在 EvalChatModels）
@@ -139,6 +139,37 @@ data-agent:
       enabled: true            # Step3 异常检测总开关（进程级熔断，出问题可不进检测链路；
                                #  单条规则开关/阈值在 agentx_monitor_detect_rule 配置表，web 弹层可改免重启）
 
+  review:                    # 审核业务 AI 提效（异步预审引擎，阶段 1：轮询队列底座）
+    precheck:
+      enabled: true                          # 异步预审引擎总开关
+      poll-interval-ms: 15000                # D4：15 秒增量轮询
+      poll-start-time: "2026-12-03 00:00:00" # D4：首次上线水位线（只自动消费此后新增/重提）
+      worker-threads: 3                      # 后台消费线程池并发数
+      lease-seconds: 300                     # 单 Job 租约时长（5 分钟），超时自动回收防僵死
+      lease-renew-seconds: 120               # 每处理完 1 条条目后续租时长
+      max-retries: 3                         # 系统级异常最大退避重试次数
+      retry-backoff-base-seconds: 60         # 重试退避基数（实际 = 基数 * 2^已重试次数）
+      vlm-max-concurrency: 3                 # 全局 VLM 并发信号量（与在线对话物理隔离，阶段 3 生效）
+      llm-max-concurrency: 6                 # 全局 LLM 并发信号量（阶段 2 生效）
+      judge-model-code: "glm-5.3-flash"      # 预审推理专用高速模型（支持关思考参数）
+      allow-confidential-cloud: false        # D3：涉密文件禁止外发云端模型（内网私有化时置 true）
+      max-file-size-mb: 50                   # 单文件大小硬限
+      max-pdf-pages: 200                     # 单 PDF 页数硬限
+      scan-max-vlm-pages: 8                  # D2：扫描件二合一 VLM 抽页上限
+      seal-max-vlm-pages: 4                  # 电子件纯验章 VLM 抽页上限
+      file-fetch:                            # D1：附件双模式拉取（阶段 2 生效）
+        mode: "service-account"              # service-account（专用/管理员账号）| direct-storage（只读对象存储）
+        service-base-url: ""                 # 华西文件服务基地址（相对路径拼接；留空表示 file_url 即完整地址）
+        service-username: "${HUAXI_PRECHECK_USER:}"
+        service-password: "${HUAXI_PRECHECK_PASS:}"
+        token-valid-days: 30                 # 服务账号 Token 缓存天数（与 data-agent.auth.token-valid-days 对齐）
+        download-timeout-seconds: 20         # 单文件下载超时
+        storage-endpoint: ""
+        storage-bucket: ""
+        storage-access-key: ""
+        storage-secret-key: ""
+      overdue-days: 7                        # P2 超期桶判定阈值（台账 running 停留天数）
+
   file:                      # M5 文件问答（上传解析 / 分块阈值 / 预览删除）
     max-count: 3             # 单轮最多上传文件数（前端发送时校验）
     max-size-mb: 100         # 单文件大小上限
@@ -154,8 +185,8 @@ data-agent:
       database: postgres
       user: postgres
       password:
-  multimodal:                # M5 多模态（DashScope qwen VL，OpenAI 兼容协议）
-    model: qwen3-vl-plus
+  multimodal:                # M5 多模态（OpenAI 兼容协议；原 DashScope qwen3-vl-plus，现智谱 GLM-5.3-Flash）
+    model: glm-5.3-flash
     temperature: 0.2
     timeout-seconds: 60
   memory:                    # 可插拔长期记忆（pg-native，L0-L3 分层记忆 + 运行期热开关）

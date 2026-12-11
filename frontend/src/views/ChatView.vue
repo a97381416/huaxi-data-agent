@@ -72,8 +72,15 @@
       </div>
     </aside>
 
-    <!-- 右侧：聊天区 -->
-    <section class="relative flex min-w-0 flex-1 flex-col">
+    <!-- 右侧：聊天区（分屏工作台打开时收窄为 40%，窄屏与工作台互斥单栏） -->
+    <section class="relative flex min-w-0 flex-col" :class="chatPaneClass">
+      <!-- 窄屏且当前显示对话时，提供切回工作台的浮层入口 -->
+      <button
+        v-if="reviewBench.visible && reviewBench.isNarrow && reviewBench.narrowPane === 'chat'"
+        type="button"
+        class="absolute right-3 top-2 z-20 inline-flex items-center gap-1 rounded-full border border-gray-200 bg-white px-3 py-1 text-xs font-medium text-blue-600 shadow-sm"
+        @click="reviewBench.narrowPane = 'bench'"
+      >🧾 工作台</button>
       <!-- 对话内时间线导航：纯浮层挂在聊天区左缘（不占布局列），每轮提问一条，点击跳转 -->
       <TimelineNav
         v-if="activeSession?.messages?.length"
@@ -146,7 +153,7 @@
                 class="chat-timeline w-full rounded-2xl rounded-tl-sm border border-gray-100 bg-white px-5 py-4 shadow-sm"
               >
                 <!-- 占位：流式刚发起、第一个 SSE 事件还没到（卡片正文内的柔和过渡，内容到达后被替换） -->
-                <div v-if="msg.streaming && !msg.timeline.length" class="think-placeholder">
+                <div v-if="msg.streaming && !msg.timeline.length && !pendingHitlContextForMsg(msg, i)" class="think-placeholder">
                   <el-icon :size="13" class="pg-think-icon is-loading"><Loading /></el-icon>
                   <span>正在思考</span>
                   <span class="dot-flashing" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -281,59 +288,6 @@
                     <div v-if="thinkIsOpen(entry.block)" class="think-body" v-think-pin="thinkLive(msg, entry.block.item)">{{ entry.block.item.content }}</div>
                   </div>
 
-                  <!-- M-E1 业务卡片（工具结果 __card 提取）：W2 确认卡（D2：按钮=注入用户消息，经 LLM 单路径） -->
-                  <!-- 执行计划已移到聊天区右侧独立面板（TodoWrite 参数侧信道 → 会话级 plan 状态），不再进消息 timeline -->
-                  <div
-                    v-else-if="entry.block.item.type === 'card' && entry.block.item.card?.__card === 'confirm'"
-                    class="biz-card confirm-card"
-                  >
-                    <div class="biz-card-title">
-                      <el-icon :size="14" class="text-amber-500"><WarningFilled /></el-icon>
-                      <span>{{ entry.block.item.card.title || '高危操作确认' }}</span>
-                      <span class="ml-auto text-[11px] font-normal text-gray-400">
-                        {{ Math.ceil((entry.block.item.card.expiresInSeconds || 300) / 60) }} 分钟内有效
-                      </span>
-                    </div>
-                    <table class="biz-diff-table">
-                      <thead>
-                        <tr><th>类别</th><th>字段</th><th>从</th><th>改为</th></tr>
-                      </thead>
-                      <tbody>
-                        <tr v-for="(d, di) in entry.block.item.card.diffs || []" :key="di">
-                          <td>{{ d.category }}</td>
-                          <td class="font-mono">{{ d.field }}</td>
-                          <td class="text-gray-400">{{ d.from }}</td>
-                          <td class="font-medium text-emerald-600">{{ d.to }}</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                    <div class="biz-card-impact">
-                      <div>影响：{{ entry.block.item.card.impact?.task }}（{{ entry.block.item.card.impact?.docNumber }}）</div>
-                      <div class="text-gray-400">
-                        台账状态 {{ entry.block.item.card.impact?.statusFrom }} → {{ entry.block.item.card.impact?.statusTo }}；{{ entry.block.item.card.impact?.note }}
-                      </div>
-                    </div>
-                    <div class="mt-2.5 flex items-center gap-2">
-                      <button
-                        type="button"
-                        class="biz-btn primary"
-                        :disabled="activeSession?.streaming"
-                        @click="sendText(`确认执行 ${entry.block.item.card.confirmToken}`)"
-                      >
-                        ✅ 确认执行
-                      </button>
-                      <button
-                        type="button"
-                        class="biz-btn"
-                        :disabled="activeSession?.streaming"
-                        @click="sendText(`取消 ${entry.block.item.card.confirmToken}`)"
-                      >
-                        取消
-                      </button>
-                      <span class="text-[11px] text-gray-300">点击即发送确认消息（与手打「确认」等效）</span>
-                    </div>
-                  </div>
-
                   <!-- 错误 -->
                   <el-alert
                     v-else-if="entry.block.item.type === 'error'"
@@ -346,12 +300,54 @@
                   <div v-else-if="entry.block.item.type === 'text' && entry.block.item.content" class="chat-md report-md report-md--chat" :class="{ 'chat-md--placeholder': entry.block.item.placeholder }" v-html="renderMd(entry.block.item.content)"></div>
                 </template>
 
-                <!-- UI_BLOCK：消息流内嵌非阻塞业务卡（待审列表 / 三段式详情），待本轮正文输出完毕或 HITL 暂停后再呈现，避免正文未出卡片先跳出 -->
+                <!-- 挂起态弹卡前正文统一承接区（主气泡正文样式，卡片退出 PENDING 后自动退出主正文区） -->
+                <div
+                  v-if="pendingHitlContextForMsg(msg, i)"
+                  class="chat-md report-md report-md--chat"
+                  v-html="renderMd(pendingHitlContextForMsg(msg, i))"
+                ></div>
+                <span v-if="isMsgRevealingStream(msg, i)" class="chat-cursor">▍</span>
+
+                <!-- UI_BLOCK：审核类块一律渲染为轻锚点（交互统一右侧分屏工作台），待本轮正文输出完毕或 HITL 暂停后再呈现，避免正文未出卡片先跳出 -->
                 <UiBlockRenderer
                   v-if="msg.uiBlocks?.length && (!msg.streaming || isMsgHitlPaused(msg))"
                   :blocks="msg.uiBlocks"
+                  :precheck-patch-event="precheckPatchEvent"
+                  :conversation-id="activeCid"
+                  :locked-tasks="precheckLockedTasks"
                   @action="handleUiBlockAction"
                 />
+
+                <!-- 快轨终签回执卡：标题 + 结果正文 + 下一条待审行动条（文案只在卡片呈现一次，正文不再重复输出） -->
+                <div
+                  v-if="msg.fastTrackReceipt"
+                  class="mt-2.5 overflow-hidden rounded-xl border"
+                  :class="msg.fastTrackSuccess ? 'border-emerald-200 bg-emerald-50/60' : 'border-amber-200 bg-amber-50/60'"
+                >
+                  <div class="flex items-center gap-2 px-3.5 pb-1.5 pt-2.5">
+                    <span class="text-[15px] leading-none">{{ msg.fastTrackSuccess ? '✅' : '⚠️' }}</span>
+                    <span class="text-[13px] font-semibold" :class="msg.fastTrackSuccess ? 'text-emerald-700' : 'text-amber-700'">
+                      {{ msg.fastTrackSuccess ? '已提交华西主平台' : '终签执行未完成' }}
+                    </span>
+                  </div>
+                  <p class="px-3.5 pb-2.5 text-xs leading-relaxed text-gray-700">{{ msg.fastTrackReceipt }}</p>
+                  <div
+                    v-if="msg.fastTrackSuccess && (msg.nextTask || msg.fastTrackAllDone)"
+                    class="flex items-center gap-2.5 border-t border-emerald-200/70 bg-white/60 px-3.5 py-2.5"
+                  >
+                    <div v-if="msg.nextTask" class="min-w-0 flex-1">
+                      <div class="truncate text-xs font-medium text-gray-800">📌 下一条高优待审：{{ msg.nextTask.title || msg.nextTask.taskId }}</div>
+                      <div v-if="msg.nextTask.coverBrief" class="mt-0.5 break-words text-[11px] leading-relaxed text-gray-500">{{ msg.nextTask.coverBrief }}</div>
+                    </div>
+                    <span v-else class="min-w-0 flex-1 text-xs text-emerald-700">🎉 您名下待审任务已全部办结。</span>
+                    <button
+                      v-if="msg.nextTask"
+                      type="button"
+                      class="shrink-0 rounded-md border border-emerald-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-emerald-600 transition-colors hover:bg-emerald-50"
+                      @click="onPrecheckNextTask(msg.nextTask)"
+                    >⚡ 立即预审下一条</button>
+                  </div>
+                </div>
 
                 <!-- 场景 10 异步交错态：后台子专员仍在运行且主 Agent 已先输出阶段简报时，底部提示等待自动汇总 -->
                 <div v-if="asyncWaitingInfo(msg)" class="mt-2.5 flex items-center gap-2 rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 text-xs text-blue-700">
@@ -385,12 +381,30 @@
                 <el-icon v-else :size="12" class="pg-think-icon is-loading"><Loading /></el-icon>
                 <span>{{ isMsgHitlPaused(msg) ? '等待操作' : '工作中' }}{{ liveStatusText(msg) }}</span>
               </div>
-              <div v-if="msg.ts" class="msg-time">{{ formatMsgTime(msg.ts) }}</div>
+              <div v-if="msg.ts" class="msg-time flex items-center gap-2">
+                <span>{{ formatMsgTime(msg.ts) }}</span>
+                <!-- 已完成回复：一键跳独立链路追踪详情页 -->
+                <button
+                  v-if="!msg.streaming && msg.traceSessionId"
+                  type="button"
+                  class="trace-entry-btn"
+                  @click="openTracePage(msg.traceSessionId)"
+                >
+                  🧭 查看执行链路 ↗
+                </button>
+              </div>
             </div>
           </template>
 
+          <!-- 挂起/刷新/「待我处理」恢复兜底气泡：末尾轮次尚未落库 AI 消息时展示 PENDING QUESTION 弹卡前上下文 -->
+          <div v-if="orphanPendingQuestionContext" class="flex w-full flex-col items-start">
+            <div class="chat-timeline w-full rounded-2xl rounded-tl-sm border border-gray-100 bg-white px-5 py-4 shadow-sm">
+              <div class="chat-md report-md report-md--chat" v-html="renderMd(orphanPendingQuestionContext)"></div>
+            </div>
+          </div>
+
           <!-- 空状态 -->
-          <div v-if="!activeSession?.messages?.length" class="flex flex-col items-center justify-center gap-3 pt-28">
+          <div v-if="!activeSession?.messages?.length && !orphanPendingQuestionContext" class="flex flex-col items-center justify-center gap-3 pt-28">
             <span class="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-500">
               <el-icon :size="22"><MagicStick /></el-icon>
             </span>
@@ -403,18 +417,42 @@
       <div class="shrink-0 pb-5 pt-1">
         <div class="mx-auto w-full max-w-6xl px-6">
           <div class="relative w-full">
-          <HitlActionDock
-            v-if="activePendingHitl"
-            :class="chatWhilePending ? 'mb-2.5' : ''"
-            :decisions="activeSession?.hitlDecisions || []"
-            :focus-decision-id="focusDecisionId"
-            :prefill-event="activePrefillEvent"
-            @decided="onHitlDecided"
-            @expired="onHitlExpired"
-          />
+          <!-- 左侧对话专属待确认停靠区（工作台内终签在右侧就地弹出，收起工作台后自动回落至此） -->
+          <Transition name="hitl-dock-slide">
+            <HitlActionDock
+              v-if="activeChatPendingHitl"
+              :class="chatWhilePending ? 'mb-2.5' : ''"
+              :decisions="chatPendingDecisions"
+              :focus-decision-id="focusDecisionId"
+              :prefill-event="activePrefillEvent"
+              fallback-workbench
+              @open-workbench="openWorkbenchForDecision"
+              @decided="onHitlDecided"
+              @expired="onHitlExpired"
+            />
+          </Transition>
+          <!-- 右侧工作台待终签中：左侧不阻塞继续查证，仅保留单行轻指引 -->
+          <div
+            v-if="!activeChatPendingHitl && activeWorkbenchPendingHitl"
+            class="mb-2 flex items-center justify-between gap-2 rounded-xl border border-blue-200/80 bg-blue-50/70 px-3 py-1.5 text-xs text-blue-800"
+          >
+            <div class="flex min-w-0 items-center gap-1.5">
+              <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-600" />
+              <span class="truncate">
+                右侧工作台待终签确认「{{ activeWorkbenchPendingHitl.targetSummary || activeWorkbenchPendingHitl.actionLabel || '审核任务' }}」— 可继续在左侧追问查证
+              </span>
+            </div>
+            <button
+              type="button"
+              class="shrink-0 font-medium text-blue-600 hover:underline"
+              @click="focusWorkbenchConfirm"
+            >
+              前往确认 →
+            </button>
+          </div>
           <!-- 协同类卡片（填报表单/审核工作台）挂起期保留输入框：口述补充/润色意见，
                新消息委派专员走 prefill 推回卡片，后端 TakeOver 保活不作废当前卡片 -->
-          <template v-if="!activePendingHitl || chatWhilePending">
+          <template v-if="!activeChatPendingHitl || chatWhilePending">
           <!-- 模型选择面板：点击输入栏「模型」按钮弹出（点击面板外自动关闭） -->
           <div
             v-if="modelMenuVisible"
@@ -721,7 +759,7 @@
                 </div>
               </div>
               <div class="flex shrink-0 items-center gap-1.5">
-                <el-tooltip v-if="activeSession?.streaming" content="停止生成" placement="top" :show-after="300">
+                <el-tooltip v-if="activeSession?.streaming && !activeSession?.hitlParked" content="停止生成" placement="top" :show-after="300">
                   <button
                     type="button"
                     class="flex h-8 w-8 items-center justify-center rounded-full bg-red-50 text-red-500 transition-all duration-200 hover:bg-red-100 active:scale-90"
@@ -749,6 +787,18 @@
       </div>
     </section>
 
+    <!-- 右侧：左聊右审分屏工作台（待办队列 ↔ 审核详情；对话无论滚多少轮右侧纹丝不动；与执行计划面板互斥） -->
+    <ReviewSplitWorkbench
+      v-if="reviewBench.visible && (!reviewBench.isNarrow || reviewBench.narrowPane === 'bench')"
+      ref="workbenchRef"
+      :side-query-active="Boolean(activeSession?.streaming)"
+      :pending-decisions="workbenchPendingDecisions"
+      :focus-decision-id="focusDecisionId"
+      @fast-submit="onFastReviewSubmit"
+      @decided="onHitlDecided"
+      @expired="onHitlExpired"
+    />
+
     <!-- 右侧：子 Agent 独立会话抽屉（点击主会话中任意子 Agent 卡片打开，顶部多 Tab 切换） -->
     <SubAgentDrawer
       :visible="subDrawerVisible"
@@ -765,9 +815,9 @@
       @close="closeSubDrawer"
     />
 
-    <!-- 右侧：执行计划与填报记录面板（抽屉打开时自动让位；折叠时释放宽度至 w-11，避免 1280 窄屏挤压中间对话输入框） -->
+    <!-- 右侧：执行计划与填报记录面板（抽屉打开时自动让位；审核工作台打开时互斥让位；折叠时释放宽度至 w-11，避免 1280 窄屏挤压中间对话输入框） -->
     <aside
-      v-if="(activePlan || sidebarFillRecords.length) && !subDrawerVisible"
+      v-if="(activePlan || sidebarFillRecords.length) && !subDrawerVisible && !reviewBench.visible"
       class="flex shrink-0 flex-col border-l border-gray-100 bg-white transition-all duration-200"
       :class="planCollapsed ? 'w-11 items-center' : 'w-[280px]'"
     >
@@ -883,7 +933,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   ArrowDown, CircleCheckFilled, Close, CollectionTag, Cpu, Delete, Document, Connection, List, Loading,
-  MoreFilled, Paperclip, Plus, Setting, Top, VideoPause, MagicStick, WarningFilled, UploadFilled
+  MoreFilled, Paperclip, Plus, Setting, Top, VideoPause, MagicStick, UploadFilled
 } from '@element-plus/icons-vue'
 import {
   deleteSession, getAgentCapabilities, getAgentStreamStatus, getSessionDetail, listChatSkills, listSessions,
@@ -908,8 +958,86 @@ import FillNodeCard from '@/components/FillNodeCard.vue'
 import FillFormCard from '@/components/FillFormCard.vue'
 import ReviewWorkbenchCard from '@/components/ReviewWorkbenchCard.vue'
 import UiBlockRenderer from '@/components/UiBlockRenderer.vue'
+import ReviewSplitWorkbench from '@/components/review/ReviewSplitWorkbench.vue'
+import { useReviewWorkbenchStore } from '@/stores/reviewWorkbench'
 import { listConversationHitlDecisions } from '@/api/hitl'
+import { prepareFastReviewSubmit } from '@/api/review'
 import { activeElapsedMs, isSubAgentTool, subAgentDisplayName } from '@/utils/agentNames'
+
+/** 左聊右审分屏工作台：待办队列 ↔ 审核详情的会话级状态机（多任务草稿按 taskId 隔离存续） */
+const reviewBench = useReviewWorkbenchStore()
+reviewBench.initBreakpointWatcher()
+
+/** 聊天区分屏类名：工作台打开时桌面收窄 40%，窄屏与工作台互斥单栏切换 */
+const chatPaneClass = computed(() => {
+  if (!reviewBench.visible) return 'flex-1'
+  if (reviewBench.isNarrow) {
+    return reviewBench.narrowPane === 'bench' ? 'hidden' : 'w-full flex-none flex-1'
+  }
+  return 'w-full flex-1 lg:w-[40%] lg:flex-none'
+})
+
+/** cid → { id, title, messages, streaming, loaded }（按需创建；须先于下方 flatReviewBlocks 声明，否则 watch 求值时踩 TDZ） */
+const sessions = reactive({})
+const activeCid = ref('')
+const activeSession = computed(() => sessions[activeCid.value])
+
+/** 已同步进工作台的块去重键（拆分静默预载与展开，防止流式未完工作台抢先弹开） */
+const ingestedBenchBlockKeys = new Set()
+const openedBenchBlockKeys = new Set()
+/** 「本轮新产生」判定窗口：消息时间距晚于该窗口视为历史回放，不自动劫持右侧工作台视图 */
+const BENCH_LIVE_WINDOW_MS = 5 * 60 * 1000
+/** 消息流中全部审核 UI_BLOCK 扁平化（含流式就绪态 ready，正文未流完不弹开右侧工作台） */
+const flatReviewBlocks = computed(() => {
+  const msgs = activeSession.value?.messages || []
+  const out = []
+  msgs.forEach((m, mi) => {
+    const ready = !m.streaming || isMsgHitlPaused(m)
+    for (const b of m.uiBlocks || []) {
+      if (b?.blockType === 'REVIEW_TODO_LIST' || b?.blockType === 'REVIEW_DETAIL') {
+        out.push({
+          key: `${activeCid.value}-${b.toolCallId || `${mi}-${b.blockType}`}`,
+          type: b.blockType,
+          payload: b.blockPayload || {},
+          isLatest: mi === msgs.length - 1,
+          msgTs: Number(m.ts || 0),
+          ready
+        })
+      }
+    }
+  })
+  return out
+})
+watch(flatReviewBlocks, (blocks) => {
+  for (const b of blocks) {
+    const isFresh = b.isLatest && Date.now() - b.msgTs <= BENCH_LIVE_WINDOW_MS
+    // 历史会话回放（非最新消息或消息时间超出本轮窗口）只渲染轻锚点，绝不自动切换工作台视图
+    if (!isFresh) {
+      ingestedBenchBlockKeys.add(b.key)
+      openedBenchBlockKeys.add(b.key)
+      continue
+    }
+    if (!ingestedBenchBlockKeys.has(b.key)) {
+      ingestedBenchBlockKeys.add(b.key)
+      if (!b.ready) {
+        if (b.type === 'REVIEW_TODO_LIST') {
+          reviewBench.ingestQueuePayload(b.payload, { open: false })
+        } else {
+          reviewBench.ingestDetailPayload(b.payload, { open: false })
+        }
+        continue
+      }
+    }
+    if (b.ready && !openedBenchBlockKeys.has(b.key)) {
+      openedBenchBlockKeys.add(b.key)
+      if (b.type === 'REVIEW_TODO_LIST') {
+        reviewBench.ingestQueuePayload(b.payload, { open: true })
+      } else {
+        reviewBench.ingestDetailPayload(b.payload, { open: true })
+      }
+    }
+  }
+})
 
 /** 单轮最多上传文件数（对齐后端 data-agent.file.max-count） */
 const MAX_FILES_PER_TURN = 3
@@ -955,14 +1083,14 @@ const groupedConversations = computed(() => {
   return GROUP_ORDER.filter((k) => map.has(k)).map((label) => ({ label, items: map.get(label) }))
 })
 
-/** cid → { id, title, messages, streaming, loaded }（按需创建） */
-const sessions = reactive({})
-const activeCid = ref('')
-const activeSession = computed(() => sessions[activeCid.value])
-
 const route = useRoute()
 const focusDecisionId = ref('')
 const activePrefillEvent = ref(null)
+const workbenchRef = ref(null)
+/** PRECHECK_DRAFT_PATCH：AI 对话微调体检卡草稿的补丁事件（按 taskId 由体检卡自路由合并） */
+const precheckPatchEvent = ref(null)
+/** 任务漂移锁定表：{ [taskId]: 原因 }（终签 409 / 执行 TASK_DRIFTED 后锁定对应体检卡） */
+const precheckLockedTasks = ref({})
 const draftPlaceholder = '输入问题，Enter 发送（回答进行中发送新消息将自动顶掉旧回答）；可先上传文件再提问；输 / 指定技能'
 
 function ensureSession(cid) {
@@ -1001,24 +1129,88 @@ function collectMsgToolCallIds(msg) {
   return ids
 }
 
-/** 单焦点槽位：当前会话唯一活跃待处理 HITL 决策单（优先聚焦由待办抽屉跳转的 decisionId） */
-const activePendingHitl = computed(() => {
-  const pending = (activeSession.value?.hitlDecisions || []).filter((d) => d.status === 'PENDING')
-  if (!pending.length) return null
+/** 近因归属判定：快轨终签单在右侧工作台正打开对应任务时就地挂载，收起或切走自动回落左侧 Dock */
+function isWorkbenchMountedDecision(d) {
+  if (!d || d.status !== 'PENDING') return false
+  if (!reviewBench.visible) return false
+  if (d.type !== 'PERMISSION' || !d.rawPayload?.fastTrack) return false
+  const dTaskId = String(d.rawPayload?.taskId || '')
+  return Boolean(
+    reviewBench.view === 'detail'
+    && reviewBench.activeTaskId
+    && (!dTaskId || String(reviewBench.activeTaskId) === dTaskId)
+  )
+}
+
+/** 全卡片「正文先行」揭示门控：已揭示卡片直接放行，正流式揭示中的卡片暂不弹出 Dock */
+const revealedHitlIds = reactive(new Set())
+const revealingHitlMap = reactive({})
+
+function clearHitlReveal(decId, markRevealed = false) {
+  if (!decId) return
+  const item = revealingHitlMap[decId]
+  if (item?.timer) clearTimeout(item.timer)
+  delete revealingHitlMap[decId]
+  if (markRevealed) revealedHitlIds.add(decId)
+}
+
+function clearAllHitlReveals(cid = null, markRevealed = false) {
+  for (const decId of Object.keys(revealingHitlMap)) {
+    const item = revealingHitlMap[decId]
+    if (!cid || item?.cid === cid) {
+      clearHitlReveal(decId, markRevealed)
+    }
+  }
+}
+
+/** 分流两个互不干扰的待办清单（均受揭示门控约束）：右侧工作台就地终签 vs 左侧对话 Dock */
+const workbenchPendingDecisions = computed(() =>
+  (activeSession.value?.hitlDecisions || []).filter(
+    (d) => isWorkbenchMountedDecision(d) && !revealingHitlMap[d.decisionId]
+  )
+)
+const chatPendingDecisions = computed(() =>
+  (activeSession.value?.hitlDecisions || []).filter(
+    (d) => d.status === 'PENDING' && !isWorkbenchMountedDecision(d) && !revealingHitlMap[d.decisionId]
+  )
+)
+
+function pickFocusedPending(list) {
+  if (!list.length) return null
   if (focusDecisionId.value) {
-    const focused = pending.find((d) => d.decisionId === focusDecisionId.value)
+    const focused = list.find((d) => d.decisionId === focusDecisionId.value)
     if (focused) return focused
   }
-  return pending[0]
-})
+  return list[0]
+}
+
+/** 左侧对话单焦点槽位；右侧工作台待签槽位 */
+const activeChatPendingHitl = computed(() => pickFocusedPending(chatPendingDecisions.value))
+const activeWorkbenchPendingHitl = computed(() => pickFocusedPending(workbenchPendingDecisions.value))
 
 /** 挂起期可继续对话的协同类卡片：填报表单（prefill_fill_form）/ 审核工作台（prefill_review_workbench），
  *  新消息由后端 TakeOver 保活（markSupersededExceptFillForm 保留这两类），卡片不作废 */
 const CHATABLE_PENDING_TYPES = new Set(['FILL_FORM', 'REVIEW_WORKBENCH'])
 const chatWhilePending = computed(() => {
-  const c = activePendingHitl.value
+  const c = activeChatPendingHitl.value
   return Boolean(c && CHATABLE_PENDING_TYPES.has(c.type))
 })
+
+function focusWorkbenchConfirm() {
+  if (reviewBench.isNarrow) reviewBench.narrowPane = 'bench'
+  nextTick(() => workbenchRef.value?.expandConfirm?.())
+}
+
+function openWorkbenchForDecision(card) {
+  const taskId = String(card?.rawPayload?.taskId || '')
+  if (card?.decisionId) focusDecisionId.value = card.decisionId
+  if (!taskId) {
+    reviewBench.openWorkbench()
+    return
+  }
+  reviewBench.openTask(taskId, { title: card?.targetSummary || '' })
+  nextTick(() => workbenchRef.value?.expandConfirm?.())
+}
 
 /** 定位决策单在对话消息列表中的归属 AI 消息下标；返回 -1 表示末尾尚无对应 AI 消息载体 */
 function hitlOwnerMsgIndex(d, msgs) {
@@ -1041,8 +1233,10 @@ function hitlOwnerMsgIndex(d, msgs) {
     let candidate = -1
     for (let k = 0; k < msgs.length; k++) {
       const m = msgs[k]
-      if (m.role === 'user' && m.ts != null && m.ts > dTs + 2000 && candidate >= 0) {
-        break
+      if (m.role === 'user' && m.ts != null) {
+        if (m.ts > dTs + 2000 && candidate >= 0) break
+        // 进入新一轮提问且该轮早于或同步于决策创建：前序轮次 AI 消息不再归属本决策单
+        candidate = -1
       }
       if (m.role === 'ai') candidate = k
     }
@@ -1093,9 +1287,207 @@ function resolvedHitlForMsg(msg, msgIdx) {
   return all.filter((d) => hitlOwnerMsgIndex(d, msgs) === msgIdx)
 }
 
+/** 判断所属 AI 消息的主 timeline 尾部是否已存在弹卡前正文（跳过尾部当前挂起非子专员工具与思考/占位块） */
+function hasMainTimelinePreCardText(msg, card) {
+  const tl = msg?.timeline || []
+  if (!tl.length) return false
+  let skippedPausedTool = false
+  for (let i = tl.length - 1; i >= 0; i--) {
+    const it = tl[i]
+    if (!it) continue
+    if (it.type === 'thinking') continue
+    if (it.type === 'text') {
+      if (it.placeholder) continue
+      if (String(it.content || '').trim()) return true
+      continue
+    }
+    if (it.type === 'tool') {
+      if (isSubAgentTool(it)) return false
+      const matchesCard = Boolean(card?.toolCallId && it.toolCallId === card.toolCallId)
+      const isTailPausedTool = !skippedPausedTool && (
+        matchesCard
+        || it.hitlPausedAt != null
+        || it.status === 'running'
+        || (!card?.toolCallId && i === tl.length - 1)
+      )
+      if (isTailPausedTool) {
+        skippedPausedTool = true
+        continue
+      }
+      return false
+    }
+    return false
+  }
+  return false
+}
+
+/** 从当前挂起的子专员 subSteps 提取弹卡前最后一段非空正文（位于挂起工具调用前） */
+function findPausedSubStepPreCardText(msg, card) {
+  const tl = msg?.timeline || []
+  if (!tl.length) return ''
+  let targetSub = null
+  for (let i = tl.length - 1; i >= 0; i--) {
+    const it = tl[i]
+    if (it?.type !== 'tool' || !isSubAgentTool(it)) continue
+    const subs = it.subSteps || []
+    const ownsCard = Boolean(card?.toolCallId && subs.some((s) => s?.type === 'tool' && s.toolCallId === card.toolCallId))
+    if (ownsCard || it.hitlPausedAt != null) {
+      targetSub = it
+      break
+    }
+  }
+  if (!targetSub) return ''
+  const steps = targetSub.subSteps || []
+  let skippedPausedTool = false
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const s = steps[i]
+    if (!s) continue
+    if (s.type === 'thinking') continue
+    if (s.type === 'text') {
+      const content = String(s.content || '').trim()
+      if (content) return content
+      continue
+    }
+    if (s.type === 'tool') {
+      const matchesCard = Boolean(card?.toolCallId && s.toolCallId === card.toolCallId)
+      const isTailPausedTool = !skippedPausedTool && (
+        matchesCard
+        || s.hitlPausedAt != null
+        || s.status === 'running'
+        || (!card?.toolCallId && i === steps.length - 1)
+      )
+      if (isTailPausedTool) {
+        skippedPausedTool = true
+        continue
+      }
+      return ''
+    }
+    return ''
+  }
+  return ''
+}
+
+/** 弹卡前正文提取优先级（三选一绝不重复）：主 timeline 已有 → 空；否则 子专员弹卡前正文 → rawPayload.contextMarkdown */
+function resolvePromotedHitlContext(msg, card) {
+  if (!msg || !card || card.status !== 'PENDING') return ''
+  if (hasMainTimelinePreCardText(msg, card)) return ''
+  const subText = findPausedSubStepPreCardText(msg, card)
+  if (subText) return subText
+  return String(card?.rawPayload?.contextMarkdown || '').trim()
+}
+
+function pendingCardForMsg(msg, msgIdx) {
+  const s = activeSession.value
+  if (!s || !msg || msg.role !== 'ai') return null
+  const msgs = s.messages || []
+  const pendingOwned = (s.hitlDecisions || []).filter((d) => {
+    if (!d || d.status !== 'PENDING' || isWorkbenchMountedDecision(d) || d.rawPayload?.fastTrack) return false
+    if (Array.isArray(msg.hitlDecisionIds) && msg.hitlDecisionIds.includes(d.decisionId)) return true
+    return hitlOwnerMsgIndex(d, msgs) === msgIdx
+  })
+  return pickFocusedPending(pendingOwned)
+}
+
+function pendingHitlContextForMsg(msg, msgIdx) {
+  const card = pendingCardForMsg(msg, msgIdx)
+  if (!card) return ''
+  const revealing = revealingHitlMap[card.decisionId]
+  if (revealing) {
+    return revealing.mode === 'stream' ? revealing.revealedText : ''
+  }
+  return resolvePromotedHitlContext(msg, card)
+}
+
+function isMsgRevealingStream(msg, msgIdx) {
+  const card = pendingCardForMsg(msg, msgIdx)
+  if (!card) return false
+  return revealingHitlMap[card.decisionId]?.mode === 'stream'
+}
+
+/** 刷新/「待我处理」跨会话恢复兜底：末尾轮次尚未落库 AI 消息且 PENDING QUESTION 卡含 contextMarkdown 时，补渲染标准助手气泡 */
+const orphanPendingQuestionContext = computed(() => {
+  const card = activeChatPendingHitl.value
+  if (!card || card.type !== 'QUESTION' || card.status !== 'PENDING') return ''
+  if (revealingHitlMap[card.decisionId]) return ''
+  const msgs = activeSession.value?.messages || []
+  if (hitlOwnerMsgIndex(card, msgs) !== -1) return ''
+  return String(card?.rawPayload?.contextMarkdown || '').trim()
+})
+
+/** 实时 SSE 收到 HITL_REQUEST 时执行「正文先行、卡片后出」揭示门控 */
+function scheduleHitlReveal(cid, msg, payload) {
+  const decId = payload?.decisionId
+  if (!decId || payload?.status !== 'PENDING') return
+  if (revealedHitlIds.has(decId) || revealingHitlMap[decId]) return
+  if (cid !== activeCid.value) {
+    revealedHitlIds.add(decId)
+    return
+  }
+
+  // 1) 主 Agent 刚吐完 TEXT：经 nextTick + 150ms 帧尾稳定与滚底后再解锁卡片
+  if (hasMainTimelinePreCardText(msg, payload)) {
+    const state = reactive({ cid, mode: 'settle', revealedText: '', fullText: '', timer: null })
+    revealingHitlMap[decId] = state
+    nextTick(() => {
+      if (revealingHitlMap[decId] !== state) return
+      scrollToBottom()
+      state.timer = setTimeout(() => {
+        if (revealingHitlMap[decId] !== state) return
+        clearHitlReveal(decId, true)
+        nextTick(scrollToBottom)
+      }, 150)
+    })
+    return
+  }
+
+  // 2) 子专员弹卡前正文或 contextMarkdown 兜底：自适应快速流式播完再解锁卡片
+  const promoted = resolvePromotedHitlContext(msg, payload)
+  if (!promoted) {
+    revealedHitlIds.add(decId)
+    return
+  }
+
+  const len = promoted.length
+  const totalMs = len <= 120 ? 250 : Math.min(700, 250 + Math.round((len - 120) * 0.55))
+  const tickMs = 35
+  const totalSteps = Math.max(4, Math.round(totalMs / tickMs))
+  let step = 0
+
+  const state = reactive({
+    cid,
+    mode: 'stream',
+    revealedText: '',
+    fullText: promoted,
+    timer: null
+  })
+  revealingHitlMap[decId] = state
+
+  const advance = () => {
+    if (revealingHitlMap[decId] !== state) return
+    step += 1
+    if (step >= totalSteps) {
+      state.revealedText = promoted
+      nextTick(scrollToBottom)
+      state.timer = setTimeout(() => {
+        if (revealingHitlMap[decId] !== state) return
+        clearHitlReveal(decId, true)
+        nextTick(scrollToBottom)
+      }, 60)
+      return
+    }
+    const endPos = Math.min(len, Math.ceil((len * step) / totalSteps))
+    state.revealedText = promoted.slice(0, endPos)
+    nextTick(scrollToBottom)
+    state.timer = setTimeout(advance, tickMs)
+  }
+
+  advance()
+}
+
 function hasBubbleBody(msg, msgIdx) {
   return Boolean(msg?.streaming || msg?.timeline?.length || msg?.uiBlocks?.length
-    || resolvedHitlForMsg(msg, msgIdx).length || msg?.interrupted)
+    || msg?.fastTrackReceipt || resolvedHitlForMsg(msg, msgIdx).length
+    || pendingHitlContextForMsg(msg, msgIdx) || msg?.interrupted)
 }
 
 /** 暂停指定 AI 消息及其所有运行中工具/子专员的耗时增长（HITL 卡片弹出期间） */
@@ -1193,13 +1585,19 @@ async function loadHitlDecisions(cid) {
           return { ...d, parked }
         })
       : []
+    // 初始化/刷新加载的挂起卡片直接零延迟展示（亦防止断线重放重复揭示）
+    for (const d of s.hitlDecisions) {
+      if (d?.decisionId) clearHitlReveal(d.decisionId, true)
+    }
     syncHitlTimerState(cid)
+    if (cid === activeCid.value) scrollToBottom()
   } catch {
     /* 静默失败 */
   }
 }
 
 function onHitlExpired(decisionId) {
+  clearHitlReveal(decisionId, true)
   const s = activeSession.value
   if (!s) return
   const item = s.hitlDecisions.find((d) => d.decisionId === decisionId)
@@ -1213,6 +1611,7 @@ function onHitlExpired(decisionId) {
 function onHitlDecided(resp) {
   const cid = activeCid.value
   if (!cid || !resp?.decisionId) return
+  clearHitlReveal(resp.decisionId, true)
   if (resp.decision) {
     upsertHitlDecision(cid, { ...resp.decision, parked: false })
   } else {
@@ -1224,6 +1623,40 @@ function onHitlDecided(resp) {
     }
     syncHitlTimerState(cid)
     window.dispatchEvent(new CustomEvent('hitl-pending-changed'))
+  }
+  // 快轨 L3 终签（FAST_TRACK_DIRECT）：无 agent 线程等待，绝不 resume；
+  // 批准 → 后端已同步执行主平台写，展示 executionResult 回执；拒绝 → 原体检卡草稿保持不丢
+  const fastTrackHit = resp.mode === 'FAST_TRACK_EXECUTED' || Boolean(resp.decision?.rawPayload?.fastTrack)
+  if (fastTrackHit) {
+    if (resp.verifyDecision) {
+      upsertHitlDecision(cid, { ...resp.verifyDecision, parked: false })
+      focusDecisionId.value = resp.verifyDecision.decisionId || ''
+    }
+    if (resp.executionResult) {
+      const benchTaskId = String(resp.decision?.rawPayload?.taskId || '')
+      if (String(resp.executionResult.errorCode || '') === 'TASK_DRIFTED') {
+        const lockedTask = resp.decision?.rawPayload?.taskId
+        if (lockedTask) {
+          precheckLockedTasks.value = {
+            ...precheckLockedTasks.value,
+            [String(lockedTask)]: resp.executionResult.message || '任务现状已变化，已锁定卡片'
+          }
+          // v3 分屏工作台同步锁定置灰
+          reviewBench.lockTask(String(lockedTask), resp.executionResult.message || '')
+        }
+      } else if (Boolean(resp.executionResult.success) && benchTaskId) {
+        // v3 分屏工作台：待办 -1、移入本次已审；右侧切回「全部待办」总览（不再自动翻入下一条详情）
+        reviewBench.markSubmitted(benchTaskId, {
+          actionTitle: resp.executionResult.actionTitle || '已提交',
+          message: resp.executionResult.message || ''
+        })
+        reviewBench.goToAllTodos()
+      }
+      appendFastTrackReceipt(cid, resp.executionResult)
+    } else if (resp.decision?.status === 'REJECTED') {
+      ElMessage.info('已取消本次终签，体检卡草稿保留可继续调整')
+    }
+    return
   }
   // 二期 HITL 快路径：命中在线等待线程，保持原 SSE 连接不动，毫秒级原地继续接收结果
   if (resp.mode === 'INLINE_RESUMED') {
@@ -1353,6 +1786,8 @@ function planDiffText(prev, items) {
 }
 
 function newConversation() {
+  // 会话联动：新建会话自动收起右侧审核工作台（新会话无审核上下文；草稿按 taskId 存续不丢失）
+  reviewBench.closeWorkbench()
   const cid = 'dodo_conv_' + crypto.randomUUID()
   const s = ensureSession(cid)
   s.loaded = true
@@ -1362,7 +1797,7 @@ function newConversation() {
 }
 
 watch(
-  () => activePendingHitl.value?.decisionId,
+  () => activeChatPendingHitl.value?.decisionId,
   (decId) => {
     if (!decId) return
     nextTick(() => {
@@ -1656,6 +2091,9 @@ function safeParse(s, fallback) {
 
 // ── 打开历史会话 ──
 async function openConversation(cid) {
+  // 会话联动：切到另一会话时右侧审核工作台自动收起（草稿按 taskId 隔离存续，切回原会话重开不丢）；
+  // 若目标会话正有新鲜审核流（isLatest 且 5 分钟窗口内），flatReviewBlocks watcher 会随后自动重开工作台
+  if (String(cid) !== String(activeCid.value)) reviewBench.closeWorkbench()
   ensureSession(cid)
   activeCid.value = cid
   syncUrl(cid)
@@ -1711,8 +2149,7 @@ async function loadConversation(cid) {
           toolName: b.toolName,
           toolCallId: b.toolCallId
         }))),
-        // M-E1：历史回放时在业务工具块后重建派生卡片块（卡片是前端从工具结果提取的，服务端不落卡片段）
-        timeline: hydrateCards(items.map((it) => (it.type === 'tool' ? { ...it, showResult: false } : it))),
+        timeline: items.map((it) => (it.type === 'tool' ? { ...it, showResult: false } : it)),
         streaming: false,
         interrupted: false,
         error: '',
@@ -1783,7 +2220,10 @@ function openStream(cid, aiMsg, body, question = '', streamFn = openAgentStream)
   aiMsg.startAt = Date.now()
   liveStreams.set(cid, entry)
   const s = sessions[cid]
-  if (s) s.streaming = true
+  if (s) {
+    s.streaming = true
+    s.hitlParked = false // 新流开启即脱离挂起态（INLINE_RESUMED 唤醒 / 用户续跑）
+  }
   // openAgentStream 同步返回 abort 句柄：停止按钮随时可取消本地读取
   entry.controller = streamFn(body, onStreamEvent(cid, entry), streamHandlers(cid, entry))
   return entry
@@ -1802,6 +2242,17 @@ function onStreamEvent(cid, entry) {
     }
     const msg = entry.aiMsg
     const timeline = msg.timeline
+
+    // 挂起态随事件流走：挂起类事件（表单卡等待协同/PAUSED/弹卡）置位，生成类事件到来即解除
+    // （INLINE_RESUMED 续跑是流内事件不走 openStream，靠这里解除；recovery 补发重放后状态由最后一个事件决定，天然自洽）
+    const sEvt = sessions[cid]
+    if (sEvt && liveStreams.get(cid) === entry) {
+      if (data.type === 'FILL_FORM_PREFILL' || data.type === 'PAUSED' || data.type === 'HITL_REQUEST') {
+        sEvt.hitlParked = true
+      } else if (sEvt.hitlParked) {
+        sEvt.hitlParked = false
+      }
+    }
 
     // 非阻塞业务卡（UI_BLOCK）：写入当前 assistant 消息，同轮去重与主次裁剪后在正文下方渲染；不触发 PAUSED、不锁输入框
     if (data.type === 'UI_BLOCK') {
@@ -1830,15 +2281,27 @@ function onStreamEvent(cid, entry) {
       return
     }
 
+    // 预审体检卡对话微调：口述改动合并到对应体检卡草稿（不重发卡片、不重置其他行、不自动终签）
+    if (data.type === 'PRECHECK_DRAFT_PATCH') {
+      const { type: _evtType, ...patch } = data
+      precheckPatchEvent.value = { ...patch, _ts: Date.now() }
+      // v3 分屏工作台：同步合并进对应任务草稿并高亮闪烁定位（右侧工作台纹丝不动，绝不作废）
+      reviewBench.applyDraftPatch(patch)
+      return
+    }
+
     // 一期 HITL：优先拦截 HITL 事件（含子 Agent 穿透出来的 HITL_REQUEST），直接呈现到主聊天窗口
     if (data.type === 'HITL_REQUEST' || data.type === 'HITL_RESOLVED' || data.type === 'HITL_WITHDRAWN') {
       if (data.hitlPayload) {
         upsertHitlDecision(cid, data.hitlPayload)
         const decId = data.hitlPayload.decisionId
         const sCur = sessions[cid]
-        if (data.type === 'HITL_WITHDRAWN') {
-          // TakeOver 打断原工作流开启新话题：清除被接管任务的执行计划面板，避免残留旧进度
-          if (sCur) sCur.plan = null
+        if (data.type === 'HITL_RESOLVED' || data.type === 'HITL_WITHDRAWN') {
+          clearHitlReveal(decId, true)
+          if (data.type === 'HITL_WITHDRAWN' && sCur) {
+            // TakeOver 打断原工作流开启新话题：清除被接管任务的执行计划面板，避免残留旧进度
+            sCur.plan = null
+          }
         } else if (data.type === 'HITL_REQUEST' && decId) {
           const alreadyClaimed = (sCur?.messages || []).some(
             (m) => m !== msg && m.role === 'ai' && Array.isArray(m.hitlDecisionIds) && m.hitlDecisionIds.includes(decId)
@@ -1849,6 +2312,10 @@ function onStreamEvent(cid, entry) {
               msg.hitlDecisionIds.push(decId)
             }
           }
+          syncHitlTimerState(cid)
+          scheduleHitlReveal(cid, msg, data.hitlPayload)
+          if (cid === activeCid.value) scrollToBottom()
+          return
         }
         syncHitlTimerState(cid)
       }
@@ -1913,12 +2380,6 @@ function onStreamEvent(cid, entry) {
               subItem.status = data.success === false ? 'failed' : 'completed'
               subItem.result = data.result || ''
               subItem.durationMs = activeElapsedMs(subItem, Date.now()) ?? (Date.now() - (subItem.startAt || Date.now()))
-              // M-SA5 确认卡外层冒泡：子工具产出 __card:"confirm" 时直接推入顶层 timeline 展示按钮
-              if (CARD_TOOLS.has((subItem.toolName || '').toLowerCase())) {
-                for (const card of extractCards(subItem.result)) {
-                  timeline.push({ type: 'card', card })
-                }
-              }
             }
           }
         }
@@ -1997,12 +2458,6 @@ function onStreamEvent(cid, entry) {
           item.durationMs = activeElapsedMs(item, Date.now()) ?? (Date.now() - (item.startAt || Date.now()))
           // 完成时刻（本地展示字段）：快工具的"完成态直播行最短停留"用它判断是否还在停留期
           if (item.status === 'completed') item.completedAt = Date.now()
-          // M-E1/E2：业务工具结果尾部的 __card JSON 提取成卡片块（确认卡/选择卡/填报面板等，可多张）
-          if (CARD_TOOLS.has((item.toolName || '').toLowerCase())) {
-            for (const card of extractCards(item.result)) {
-              timeline.push({ type: 'card', card })
-            }
-          }
         }
         break
       }
@@ -2011,6 +2466,7 @@ function onStreamEvent(cid, entry) {
         break
       }
       case 'PAUSED': {
+        clearAllHitlReveals(cid, true)
         if (data.pauseReason === 'HITL_TOOL_REQUEST') {
           entry.hitlParked = true
           applyHitlParkedState(cid, entry)
@@ -2040,6 +2496,8 @@ function onStreamEvent(cid, entry) {
           msg.elapsedMs = Math.max(0, data.elapsedMs - Math.min(data.elapsedMs, msg.hitlPausedMs || 0))
         }
         if (data.rounds != null) msg.rounds = data.rounds
+        // 提问级 sessionId（链路追踪入口 🧭 跳 /traces/:conversationId?sessionId= 用）
+        if (data.sessionId) msg.traceSessionId = data.sessionId
         const sDone = sessions[cid]
         if (sDone && liveStreams.get(cid) === entry && !entry.paused) {
           sDone.interrupted = false
@@ -2089,7 +2547,11 @@ function applyHitlParkedState(cid, entry) {
     }
   })
   const s = sessions[cid]
-  if (s && liveStreams.get(cid) === entry) s.interrupted = false
+  // 挂起等待人工操作：打会话级标记，隐藏「停止生成」按钮（挂起语义是等待卡片操作，不是可停止的生成中）
+  if (s && liveStreams.get(cid) === entry) {
+    s.interrupted = false
+    s.hitlParked = true
+  }
   markConversationIdle(cid)
 }
 
@@ -2177,11 +2639,15 @@ function streamHandlers(cid, entry) {
 
 /** 流结束（完成/停止/彻底断开）：清理注册表，恢复界面状态（identity 守卫防误清 takeOver 新流） */
 function finishStream(cid, entry) {
+  clearAllHitlReveals(cid, true)
   if (liveStreams.get(cid) === entry) liveStreams.delete(cid)
   entry.aiMsg.streaming = false
   const s = sessions[cid]
   // 只有当没有接管中的新流时才把会话置为空闲
-  if (s && !liveStreams.has(cid)) s.streaming = false
+  if (s && !liveStreams.has(cid)) {
+    s.streaming = false
+    s.hitlParked = false
+  }
 }
 
 function markConversationIdle(cid) {
@@ -2410,12 +2876,7 @@ async function syncConversationEntry(cid, title) {
   })
 }
 
-// ── 业务卡片：仅保留 W2 确认卡（工具结果尾部 ```json {"__card":...}``` 提取）；其余交互全走对话 ──
-
-/** 会产出业务卡片的工具（TOOL_END 拦截 + 历史回放重建共用）：只剩两个出确认卡的工具 */
-const CARD_TOOLS = new Set(['resubmitledger', 'submitledgerforreview'])
-
-/** 还原后端双重转义（工具结果里的 \n、\" 字面序列），展示与卡片提取共用 */
+/** 还原后端双重转义（工具结果里的 \n、\" 字面序列），供参数与结果原文展示复用 */
 function unescapeToolText(raw) {
   let text = String(raw ?? '')
   if (text.includes('\\n') || text.includes('\\"')) {
@@ -2427,47 +2888,6 @@ function unescapeToolText(raw) {
       .replace(/\\\\/g, '\\')
   }
   return text
-}
-
-/** 业务卡片类型白名单：只剩确认卡 */
-const CARD_TYPES = new Set(['confirm'])
-
-/** 从工具结果提取业务卡片（失败返回 []） */
-function extractCards(result) {
-  const text = unescapeToolText(result)
-  const cards = []
-  for (const fence of text.matchAll(/```json\s*([\s\S]*?)```/g)) {
-    try {
-      const obj = JSON.parse(fence[1])
-      if (obj && CARD_TYPES.has(obj.__card)) cards.push(obj)
-    } catch {
-      /* 非卡片 JSON（普通 fenced 输出）忽略 */
-    }
-  }
-  return cards
-}
-
-/** 历史回放：在业务工具块（及 M-SA5 嵌套 subSteps）后补插派生卡片块（确定性重建，与实时路径同源） */
-function hydrateCards(items) {
-  const out = []
-  for (const it of items) {
-    out.push(it)
-    if (it.type === 'tool' && CARD_TOOLS.has((it.toolName || '').toLowerCase())) {
-      for (const card of extractCards(it.result || '')) {
-        out.push({ type: 'card', card })
-      }
-    }
-    if (it.type === 'tool' && Array.isArray(it.subSteps)) {
-      for (const sub of it.subSteps) {
-        if (sub.type === 'tool' && CARD_TOOLS.has((sub.toolName || '').toLowerCase())) {
-          for (const card of extractCards(sub.result || '')) {
-            out.push({ type: 'card', card })
-          }
-        }
-      }
-    }
-  }
-  return out
 }
 
 /**
@@ -2482,10 +2902,24 @@ function sendText(text) {
 
 /**
  * UI_BLOCK 卡片动作：
+ * - workbench-open-queue / workbench-open-task：v3 轻锚点直达右侧分屏工作台（纯前端，不发起 LLM 轮次，流式期间也可点）
  * - view-detail：自动帮用户发送定位消息，AI 回复风险重点 + 正文三段式详情卡（保留问答上下文）
  * - open-workbench：仅在用户明确点击「开始审核」时发送，触发瘦身版 HITL 工作台
+ * - fast-submit：快轨终签（不经 LLM，直调 prepare-submit 弹 L3 终签卡）
+ * - manual-review：不等 AI 预审/非 PM 退回指定节点，走慢轨工作台
+ * - view-todo-list：任务漂移锁定后一键预审下一条（重发待办分拣）
  */
 function handleUiBlockAction(event) {
+  if (event?.type === 'workbench-open-queue') {
+    reviewBench.openWorkbench()
+    reviewBench.view = 'queue'
+    if (!reviewBench.queueLoaded) reviewBench.refreshQueue()
+    return
+  }
+  if (event?.type === 'workbench-open-task') {
+    reviewBench.openTask(event.taskId, { title: event.title })
+    return
+  }
   if (!event?.taskId) return
   if (activeSession.value?.streaming) {
     ElMessage.warning('当前正在生成，请稍候再操作')
@@ -2495,7 +2929,87 @@ function handleUiBlockAction(event) {
     sendText(`查看待审任务详情：${event.title || event.taskId}（taskId=${event.taskId}）`)
   } else if (event.type === 'open-workbench') {
     sendText(`开始审核该任务（taskId=${event.taskId}）`)
+  } else if (event.type === 'fast-submit') {
+    onFastReviewSubmit(event)
+  } else if (event.type === 'manual-review') {
+    // 产品决议（2026-12-09）：人工审核统一在右侧工作台全貌内完成，不再拉起左侧工作台卡片
+    reviewBench.openTask(event.taskId, { title: event.title })
+  } else if (event.type === 'view-todo-list') {
+    sendText('我还有哪些待审任务？')
   }
+}
+
+/**
+ * 快轨 L3 终签：体检卡「⚡ 采纳 AI 建议，直接终签」→ POST /api/review/precheck/prepare-submit
+ * → 拿到 HitlCardPayload 推入 hitlDecisions 唤醒底部 HitlActionDock（红色终签卡）。
+ * 409 TASK_DRIFTED：卡片置灰锁定 + 「⚡ 预审下一条」引导（拦截器已弹错，此处不重复提示）。
+ */
+async function onFastReviewSubmit(event) {
+  const cid = activeCid.value
+  if (!cid || !event?.draft) return
+  try {
+    const card = await prepareFastReviewSubmit({
+      conversationId: cid,
+      taskId: event.taskId,
+      action: event.draft.action,
+      overallOpinion: event.draft.overallOpinion,
+      rowDecisions: event.draft.rowDecisions,
+      nextApproverIds: event.draft.nextApproverIds,
+      finishFlow: event.draft.finishFlow,
+      rejectTarget: event.draft.rejectTarget || 'originator',
+      targetNodeName: event.draft.targetNodeName || ''
+    })
+    if (card?.decisionId) {
+      revealedHitlIds.add(card.decisionId)
+      upsertHitlDecision(cid, { ...card, parked: false })
+      focusDecisionId.value = card.decisionId
+    }
+  } catch (e) {
+    if (String(e?.message || '').includes('TASK_DRIFTED')) {
+      const reason = String(e.message || '').replace(/^TASK_DRIFTED[:：]?\s*/, '')
+      precheckLockedTasks.value = {
+        ...precheckLockedTasks.value,
+        [String(event.taskId)]: reason
+      }
+      // v3 分屏工作台同步锁定置灰（红色锁卡条 + 审下一条）
+      reviewBench.lockTask(String(event.taskId), reason)
+    }
+  } finally {
+    event._done?.()
+  }
+}
+
+/** 快轨终签回执卡（结构化：结果正文只呈现在卡片里一次，不重复输出正文段落；下一条待审附「⚡ 立即预审下一条」） */
+function appendFastTrackReceipt(cid, executionResult) {
+  const s = sessions[cid]
+  if (!s) return
+  const success = Boolean(executionResult?.success)
+  const next = executionResult?.nextTask
+  // 后端成功文案自带「✅ 」前缀：图标交给卡片头部渲染，正文剥掉前缀（避免 ✅✅ 与整段文案双写）
+  const rawMsg = String(executionResult?.message
+    || (success ? '审核提交成功，主平台已办结。' : '终签执行未完成，请前往主平台核对后再操作。'))
+  const receiptMsg = reactive({
+    role: 'ai', timeline: [], uiBlocks: [], streaming: false, interrupted: false, error: '', ts: Date.now(),
+    fastTrackReceipt: rawMsg.replace(/^✅\s*/, ''),
+    fastTrackSuccess: success,
+    nextTask: success && next?.taskId ? next : null,
+    fastTrackAllDone: success && !next?.taskId && Number(executionResult?.remainingTodoCount || 0) <= 0
+  })
+  s.messages.push(receiptMsg)
+  if (cid === activeCid.value) {
+    autoScroll.value = true
+    scrollToBottom()
+  }
+}
+
+/** 「⚡ 立即预审下一条」：走慢轨消息定位下一任务详情（复用 getReviewDetail v2 体检单链路） */
+function onPrecheckNextTask(next) {
+  if (!next?.taskId) return
+  if (activeSession.value?.streaming) {
+    ElMessage.warning('当前正在生成，请稍候再操作')
+    return
+  }
+  sendText(`查看待审任务详情：${next.title || next.taskId}（taskId=${next.taskId}）`)
 }
 
 async function onStop() {
@@ -2662,6 +3176,11 @@ const TOOL_LABELS = {
 function toolLabel(name) {
   const key = (name || '').toLowerCase()
   return TOOL_LABELS[key] || name || 'unknown'
+}
+
+/** 已完成回复 → 独立链路追踪详情页（🧭 查看执行链路） */
+function openTracePage(sessionId) {
+  router.push({ path: `/traces/${activeCid.value}`, query: { sessionId } })
 }
 
 /** 新事件到来时给"进行中"的思考条目盖 endAt 戳（"思考 · 持续了 X 秒"的数据来源） */
@@ -2840,18 +3359,11 @@ function pgState(lead) {
 
 /** timeline 分块（视频式时间线）：连续工具（含运行中）聚成一个工具段——
  * 段内有运行中→渲染层只显示运行中直播行（同段已完成的先隐藏）；
- * 段内全部完成→整段折叠成组。thinking/text/todo/error 独立成块并断开分段。
- * 确认卡滞后一步：先缓存，待其后正文（TEXT 块）产出时先出文本再 flush 卡片——
- * 「确认表单紧跟正文」（TOOL_END 时卡片先入 timeline、LLM 正文后到，直接按序渲染会卡上文末） */
+ * 段内全部完成→整段折叠成组。thinking/text/todo/error 独立成块并断开分段。 */
 function groupedTimeline(msg) {
   const blocks = []
   let cur = null
   let curSub = null
-  let pendingConfirm = []
-  const flushConfirm = () => {
-    for (const card of pendingConfirm) blocks.push({ group: false, item: card })
-    pendingConfirm = []
-  }
   for (const it of msg.timeline) {
     if (it.type === 'tool' && isSubAgentTool(it)) {
       // 子 Agent 委派卡片独立成组（纵向紧凑堆叠），不与普通工具混在一起
@@ -2869,20 +3381,12 @@ function groupedTimeline(msg) {
         blocks.push(cur)
       }
       cur.items.push(it)
-    } else if (it.type === 'card' && it.card?.__card === 'confirm') {
-      cur = null
-      curSub = null
-      pendingConfirm.push(it)
     } else {
       cur = null
       curSub = null
       blocks.push({ group: false, item: it })
-      if (it.type === 'text') {
-        flushConfirm()
-      }
     }
   }
-  flushConfirm()
   return blocks
 }
 
@@ -3051,7 +3555,8 @@ function asyncWaitingInfo(msg) {
   }
 }
 
-watch(activeCid, () => {
+watch(activeCid, (_newCid, oldCid) => {
+  if (oldCid) clearAllHitlReveals(oldCid, true)
   subDrawer.open = false
   subDrawer.msg = null
   subDrawer.activeKey = ''
@@ -3149,7 +3654,7 @@ watch(() => activeSession.value?.messages?.length, () => nextTick(updateActiveRo
 // 监听顶部待办抽屉的跳转参数（/chat?conversationId=xxx&focusDecision=dec_xxx）
 watch(
   () => [route.query.conversationId, route.query.focusDecision],
-  async ([cid, decId]) => {
+  async ([cid, decId], [prevCid, prevDec]) => {
     focusDecisionId.value = decId ? String(decId) : ''
     if (cid && cid !== activeCid.value) {
       await openConversation(String(cid))
@@ -3201,6 +3706,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  clearAllHitlReveals(null, false)
   document.removeEventListener('click', onDocClickCloseModelMenu)
 })
 </script>
@@ -3403,6 +3909,24 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 
+/* ── 链路追踪入口按钮（已完成回复时间行内）：蓝色软底，悬停加深 ── */
+.trace-entry-btn {
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 7px;
+  cursor: pointer;
+  transition: all 0.14s;
+  user-select: none;
+}
+.trace-entry-btn:hover {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
 /* ── 时间线导航跳转目标：背景高亮闪烁渐隐 ── */
 .msg-flash {
   animation: msg-flash-bg 1.2s ease-out;
@@ -3470,90 +3994,6 @@ onBeforeUnmount(() => {
 }
 
 /* 工具结果详情：统一原文展示（pre.tool-result），不再提供 markdown 渲染切换 */
-
-/* ── 业务卡片（仅 W2 确认卡）── */
-.biz-card {
-  margin-top: 10px;
-  padding: 12px 14px;
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-  background: #fff;
-}
-
-.confirm-card {
-  border-color: #fde68a;
-  background: #fffbeb;
-}
-
-.biz-card-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #374151;
-}
-
-.biz-diff-table {
-  width: 100%;
-  margin-top: 8px;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.biz-diff-table th,
-.biz-diff-table td {
-  border: 1px solid #f0f0f0;
-  padding: 5px 8px;
-  text-align: left;
-}
-
-.biz-diff-table th {
-  background: rgba(0, 0, 0, 0.02);
-  color: #6b7280;
-  font-weight: 500;
-}
-
-.biz-card-impact {
-  margin-top: 8px;
-  font-size: 12px;
-  line-height: 1.7;
-  color: #4b5563;
-}
-
-.biz-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid #e5e7eb;
-  background: #fff;
-  color: #4b5563;
-  border-radius: 8px;
-  padding: 5px 12px;
-  font-size: 12px;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.biz-btn:hover:not(:disabled) {
-  border-color: #d1d5db;
-  background: #f9fafb;
-}
-
-.biz-btn.primary {
-  border-color: transparent;
-  background: #2563eb;
-  color: #fff;
-}
-
-.biz-btn.primary:hover:not(:disabled) {
-  background: #1d4ed8;
-}
-
-.biz-btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
 
 /* ── 执行过程聚合组（与思考行/摘要头同缩进对齐） ── */
 .pg-header {
@@ -3775,6 +4215,25 @@ span.pg-badge {
   font-size: 11px !important;
   color: #9ca3af;
   min-width: 32px !important;
+}
+
+/* ── 底部 HITL 卡片柔和上滑入场动效（配合正文先行揭示门控） ── */
+.hitl-dock-slide-enter-active {
+  transition: opacity 0.24s ease-out, transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hitl-dock-slide-leave-active {
+  transition: opacity 0.16s ease-in, transform 0.16s ease-in;
+}
+
+.hitl-dock-slide-enter-from {
+  opacity: 0;
+  transform: translateY(14px);
+}
+
+.hitl-dock-slide-leave-to {
+  opacity: 0;
+  transform: translateY(10px);
 }
 
 @keyframes spin {

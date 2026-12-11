@@ -2,6 +2,7 @@ package com.llmetor.dataagent.dataagent.hitl;
 
 import com.llmetor.dataagent.auth.HuaxiAuthContext;
 import com.llmetor.dataagent.dataagent.hitl.DecisionModels.*;
+import com.llmetor.miniagentx.agent.ToolExecutionContext;
 import com.llmetor.miniagentx.interrupt.HitlParkException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -23,8 +24,8 @@ import static com.llmetor.dataagent.dataagent.hitl.DecisionModels.*;
  * <p>双模式安全与交互规范：
  * <ul>
  *   <li>每次最多 4 题，支持 single（单选）、multiple（多选）、text（填空）及选项副标题 {@code optionDescriptions}；</li>
- *   <li>可选澄清模式（{@code required=false}，默认）：轻量短等待（60s），超时或跳过均不卡死会话，返回默认假设提示给 LLM 继续执行；</li>
- *   <li>业务必选模式（{@code required=true}）：禁止跳过，超 60s 转入慢路径挂起（{@link HitlParkException}，默认 30 分钟有效），绝不让 AI 替人盲猜；</li>
+ *   <li>可选澄清模式（{@code required=false}，默认）：最长等待 30 分钟（取消 60s 短超时），支持主动跳过，超时或跳过均不卡死会话，返回默认假设提示给 LLM 继续执行；</li>
+ *   <li>业务必选模式（{@code required=true}）：禁止跳过，超 30 分钟转入慢路径挂起（{@link HitlParkException}，默认 30 分钟有效），绝不让 AI 替人盲猜；</li>
  *   <li>权限红线：无论何种模式，绝对永不授予任何工具权限（grantable=false，不写 agentx_decision_grant）。</li>
  * </ul>
  */
@@ -42,10 +43,10 @@ public class AskUserQuestionTool {
             @ToolParam(description = "问题唯一标识，如 Q1、Q2", required = false) String id,
             @ToolParam(description = "问题正文", required = true) String title,
             @ToolParam(description = "题型：single（单选）、multiple（多选）、text（文本输入）", required = false) String type,
-            @ToolParam(description = "候选项列表（single/multiple 时必填）", required = false) List<String> options,
+            @ToolParam(description = "候选项列表（single/multiple 时必填；短标签≤12字优先用紧凑短语，推荐说明请放 optionDescriptions）", required = false) List<String> options,
             @ToolParam(description = "选项副标题映射（键为候选项文案，值为单行字符串，如\"草稿批次 DOC-202611 · 已填 2/8 项\"；不要传数组，可选）", required = false) Map<String, Object> optionDescriptions,
             @ToolParam(description = "是否允许用户输入自定义“其他”选项，默认 true", required = false) Boolean allowCustom,
-            @ToolParam(description = "可选：默认值（text 题为预填文本，如根据填报内容生成的默认提交说明；single 题为默认选中项；multiple 题为默认选中项数组）", required = false) Object defaultValue
+            @ToolParam(description = "可选：默认值（text 题为预填文本，如根据填报内容生成的默认提交说明；single 题为默认选中项；multiple 题为默认选中项数组，可触发推荐高亮）", required = false) Object defaultValue
     ) {
         /** 向下兼容 5 参构造（无需传递 optionDescriptions / defaultValue） */
         public QuestionItem(String id, String title, String type, List<String> options, Boolean allowCustom) {
@@ -67,14 +68,14 @@ public class AskUserQuestionTool {
 
     @Tool(name = TOOL_NAME,
             description = "向用户弹出 1~4 个结构化问题卡片（支持 single 单选、multiple 多选、text 填空、optionDescriptions 选项副标题及 defaultValue 默认值预填）。" +
-                    "required=true 为业务必选（禁止跳过，超 60 秒转后台挂起待办，适用于选项目/草稿/阶段/节点/待审或被驳任务/审核结论与意见/文件类别绑定）；" +
-                    "required=false（默认）为需求口径轻量澄清（60 秒超时或跳过则按默认假设继续）。" +
-                    "contextMarkdown 可在卡片顶部附带精简只读业务上下文（如待审条目表、任务头信息），让用户无需翻看抽屉即可对照作答（严禁整段冗余长文，10 行内为宜）。")
+                    "required=true 为业务必选（禁止跳过，最长 30 分钟有效并支持后台挂起待办，适用于选项目/草稿/阶段/节点/待审或被驳任务/审核结论与意见/文件类别绑定/多对象消歧）；" +
+                    "required=false（默认）为需求口径轻量澄清（1~2 题聚焦高歧义口径，最长 30 分钟等待窗口，支持随时跳过并按默认假设继续；严禁在单个明确对象泛分析时事前弹卡，应先查库核验再决定）。" +
+                    "对比表、提审前全景小结或背景说明应先在调用前的回复正文中用简洁 Markdown 输出（系统会自动呈现在主对话正文区并做挂起恢复兜底），卡片仅放标题、题目与选项，严禁在 contextMarkdown 中重复复述弹卡前正文。")
     public String askUserQuestion(
-            @ToolParam(description = "问题列表（1~4 题）", required = true) List<QuestionItem> questions,
-            @ToolParam(description = "提问背景或引导标题（可选；必选模式下优先作为卡片标题展示）", required = false) String contextHint,
-            @ToolParam(description = "是否必答：true=业务必选（禁止跳过，超60s转挂起待办）；false=可选澄清（默认，60s自动跳过）", required = false) Boolean required,
-            @ToolParam(description = "可选：卡片顶部只读业务上下文（Markdown，如精简待审条目表/任务头，帮助用户对照作答）", required = false) String contextMarkdown,
+            @ToolParam(description = "问题列表（1~4 题；轻量澄清建议 1~2 题）", required = true) List<QuestionItem> questions,
+            @ToolParam(description = "提问背景或引导标题（可选；优先作为卡片标题展示）", required = false) String contextHint,
+            @ToolParam(description = "是否必答：true=业务必选（禁止跳过，超30分钟转挂起待办）；false=可选澄清（默认，30分钟等待窗口，可随时跳过）", required = false) Boolean required,
+            @ToolParam(description = "可选：上下文正文兜底字段（Markdown）。对比表/提审小结/背景说明应先在调用前的回复正文中用 Markdown 输出；本字段仅作正文区展示与挂起/刷新恢复兜底，不会渲染在卡片内，严禁与弹卡前正文重复写两遍", required = false) String contextMarkdown,
             @ToolParam(description = "用户身份标识，由框架自动注入真实值", required = false) String userId,
             @ToolParam(description = "会话标识，由框架自动注入真实值", required = false) String conversationId) {
 
@@ -138,8 +139,15 @@ public class AskUserQuestionTool {
         if (StringUtils.hasText(contextHint)) {
             rawPayload.put("contextHint", contextHint.trim());
         }
-        if (StringUtils.hasText(contextMarkdown)) {
-            rawPayload.put("contextMarkdown", contextMarkdown.trim());
+        String effectiveContextMd = StringUtils.hasText(contextMarkdown) ? contextMarkdown.trim() : null;
+        if (!StringUtils.hasText(effectiveContextMd)) {
+            String preText = ToolExecutionContext.currentRoundText();
+            if (StringUtils.hasText(preText)) {
+                effectiveContextMd = preText.trim();
+            }
+        }
+        if (StringUtils.hasText(effectiveContextMd)) {
+            rawPayload.put("contextMarkdown", effectiveContextMd);
         }
 
         String actionLabel = isRequired ? "需要您做出选择确认" : "需求细节确认";
@@ -149,8 +157,8 @@ public class AskUserQuestionTool {
                         ? "请完成 " + normalized.size() + " 项业务确认"
                         : "需要您补充 " + normalized.size() + " 项需求细节");
 
-        // 必选模式采用默认 30 分钟有效期（null），可选澄清保持 10 分钟
-        Integer ttlMinutes = isRequired ? null : 10;
+        // 统一采用全局默认最大 30 分钟有效期（null → defaultTtlMinutes）
+        Integer ttlMinutes = null;
 
         String hash = decisionService.payloadHash(rawPayload);
         CreateResult created = decisionService.createOrAutoApprove(new CreateDecisionRequest(
@@ -181,7 +189,7 @@ public class AskUserQuestionTool {
             return "⏹️ 该需求澄清提问已被新对话取代或已过期。";
         }
 
-        // 双模式等待分流：required=true 落 PauseState 支持挂起恢复；required=false 轻量软等待 60s
+        // 双模式等待分流：均采用最大 30 分钟等待窗口；required=true 落 PauseState 支持挂起恢复，required=false 超时软跳过不卡死会话
         DecisionAwaitRegistry.AwaitResult res = decisionService.awaitDecision(decId, isRequired);
         return switch (res.state()) {
             case ANSWERED -> {
@@ -199,17 +207,26 @@ public class AskUserQuestionTool {
                     throw new HitlParkException(decId, "等待用户选择确认超时，已转入后台挂起");
                 }
                 decisionService.markSoftTimedOut(decId);
-                yield "⌛ 用户在 60 秒内未作答（已自动跳过，流程不中断）。请先简要说明您的默认假设口径，然后继续完成任务。";
+                yield "⌛ 等待作答已达 30 分钟超时（已自动跳过，流程不中断）。请先简要说明您的默认假设口径，然后继续完成任务。";
             }
             case ABORTED -> {
                 DecisionEntity updated = decisionService.findById(decId);
                 decisionService.emitResolved(updated != null ? updated : entity);
                 yield "⏹️ 用户已取消本次选择确认并终止流程，请简短友好收口，不要继续往下执行。";
             }
-            case EXPIRED, SUPERSEDED -> {
+            case EXPIRED -> {
+                DecisionEntity updated = decisionService.findById(decId);
+                if (!isRequired) {
+                    decisionService.emitWithdrawn(updated != null ? updated : entity);
+                    yield "⌛ 等待作答已超过 30 分钟有效期（已自动跳过，流程不中断）。请先简要说明您的默认假设口径，然后继续完成任务。";
+                }
+                decisionService.emitWithdrawn(updated != null ? updated : entity);
+                yield "⏹️ 该需求澄清提问已过期。";
+            }
+            case SUPERSEDED -> {
                 DecisionEntity updated = decisionService.findById(decId);
                 decisionService.emitWithdrawn(updated != null ? updated : entity);
-                yield "⏹️ 该需求澄清提问已被新对话取代或已过期。";
+                yield "⏹️ 该需求澄清提问已被新对话或停止操作取代。";
             }
             default -> "⏭️ 用户未补充细节，请说明默认假设并继续完成任务。";
         };

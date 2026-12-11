@@ -36,6 +36,8 @@
         <postgresql.version>42.7.4</postgresql.version>
         <minio.version>8.5.1</minio.version>
         <tika.version>2.9.2</tika.version>
+        <!-- 对齐 Tika 2.9.2 传递的 PDFBox 版本，避免公用文档核验包 API 漂移 -->
+        <pdfbox.version>2.0.31</pdfbox.version>
         <!-- Tika/POI 需要 2.12+（UnsynchronizedByteArrayOutputStream.builder()）；不锁则被 jhighlight→commons-io 2.7 压掉 -->
         <commons-io.version>2.16.1</commons-io.version>
     </properties>

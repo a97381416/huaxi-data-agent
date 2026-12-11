@@ -32,7 +32,8 @@ public final class ToolExecutionContext {
             HitlQueueInfo queueInfo,
             String resumeDecisionId,
             Consumer<String> preParkSaver,
-            AtomicBoolean rejectAllFlag) {
+            AtomicBoolean rejectAllFlag,
+            String roundText) {
     }
 
     private static final ThreadLocal<ContextInfo> HOLDER = new ThreadLocal<>();
@@ -55,12 +56,6 @@ public final class ToolExecutionContext {
                 preParkSaver, rejectAllFlag, null);
     }
 
-    /**
-     * 完整上下文（UI_BLOCK 需要 toolName 与 rootSessionId 供持久化归轮）。
-     *
-     * @param rootSessionId 当前执行会话 ID；子 Agent 取 parentSessionId（根会话轮次），
-     *                      保证内嵌业务卡历史回放时挂到正确的问答轮
-     */
     public static void set(RunnableParams params, String conversationId, String toolCallId,
                            String toolName,
                            Consumer<AgentStreamEvent> stepEmitter,
@@ -69,10 +64,31 @@ public final class ToolExecutionContext {
                            Consumer<String> preParkSaver,
                            AtomicBoolean rejectAllFlag,
                            String rootSessionId) {
+        set(params, conversationId, toolCallId, toolName, stepEmitter, queueInfo, resumeDecisionId,
+                preParkSaver, rejectAllFlag, rootSessionId, null);
+    }
+
+    /**
+     * 完整上下文（UI_BLOCK 需要 toolName 与 rootSessionId 供持久化归轮；
+     * roundText 透传当轮调用工具前模型输出的正文，供问答卡挂起恢复兜底）。
+     *
+     * @param rootSessionId 当前执行会话 ID；子 Agent 取 parentSessionId（根会话轮次），
+     *                      保证内嵌业务卡历史回放时挂到正确的问答轮
+     * @param roundText     当前轮调用工具前模型已输出的正文文本（可空）
+     */
+    public static void set(RunnableParams params, String conversationId, String toolCallId,
+                           String toolName,
+                           Consumer<AgentStreamEvent> stepEmitter,
+                           HitlQueueInfo queueInfo,
+                           String resumeDecisionId,
+                           Consumer<String> preParkSaver,
+                           AtomicBoolean rejectAllFlag,
+                           String rootSessionId,
+                           String roundText) {
         String rootConvId = params != null ? params.effectiveRootConversationId() : conversationId;
         String agentCode = params != null ? params.getAgentCode() : null;
         HOLDER.set(new ContextInfo(rootConvId, rootSessionId, conversationId, toolCallId, toolName,
-                agentCode, stepEmitter, queueInfo, resumeDecisionId, preParkSaver, rejectAllFlag));
+                agentCode, stepEmitter, queueInfo, resumeDecisionId, preParkSaver, rejectAllFlag, roundText));
     }
 
     public static ContextInfo get() {
@@ -111,6 +127,12 @@ public final class ToolExecutionContext {
     public static String currentRootSessionId() {
         ContextInfo info = HOLDER.get();
         return info != null ? info.rootSessionId() : null;
+    }
+
+    /** 当前轮模型在调用工具前输出的正文内容（用于问答卡挂起/刷新恢复时兜底留存正文） */
+    public static String currentRoundText() {
+        ContextInfo info = HOLDER.get();
+        return info != null ? info.roundText() : null;
     }
 
     /**

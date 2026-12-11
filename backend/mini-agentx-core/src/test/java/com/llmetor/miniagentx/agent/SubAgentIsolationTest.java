@@ -311,4 +311,121 @@ class SubAgentIsolationTest {
         assertTrue(subEnd.getResult().contains("\"error\""), "子助手出错应返回结构化 error JSON: " + subEnd.getResult());
         assertFalse(subEnd.getResult().contains("子助手已完成任务"), "严禁伪装成已完成");
     }
+
+    @Test
+    void appendTurnTimePropagatesToSubAgentAndPreservesStaticSystemAndCleanQuestion() {
+        JdbcDataSource ds = new JdbcDataSource();
+        ds.setURL("jdbc:h2:mem:turn_time_" + System.nanoTime()
+                + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
+        ds.setUser("sa");
+        ds.setPassword("");
+        AgentxSessionStore sessionStore = new AgentxSessionStore(ds);
+        AgentTaskManager sharedTaskMgr = new AgentTaskManager();
+
+        ScriptedChatModel subLlm = new ScriptedChatModel();
+        subLlm.enqueue(Flux.just(ScriptedChatModel.textChunk("子回复1")));
+        subLlm.enqueue(Flux.just(ScriptedChatModel.textChunk("子回复2")));
+
+        ToolCallback subTool = new SubAgentTool("call_demo_sub", "demo-sub", "演示子助手",
+                () -> ReactAgent.builder()
+                        .chatModel(subLlm)
+                        .instructions("STATIC_SUB_SYSTEM")
+                        .taskManager(sharedTaskMgr)
+                        .dataSource(ds)
+                        .sessionStore(sessionStore)
+                        .enableTrace(false)
+                        .enableCompaction(false)
+                        .build());
+
+        ScriptedChatModel routerLlm = new ScriptedChatModel();
+        routerLlm.enqueue(Flux.just(ScriptedChatModel.toolCallChunk("r1", "call_demo_sub", "{\"task\":\"查已办\"}")));
+        routerLlm.enqueue(Flux.just(ScriptedChatModel.textChunk("主回复1")));
+        routerLlm.enqueue(Flux.just(ScriptedChatModel.toolCallChunk("r2", "call_demo_sub", "{\"task\":\"再查已办\"}")));
+        routerLlm.enqueue(Flux.just(ScriptedChatModel.textChunk("主回复2")));
+
+        ReactAgent router = ReactAgent.builder()
+                .chatModel(routerLlm)
+                .instructions("STATIC_ROUTER_SYSTEM")
+                .tools(List.of(subTool))
+                .taskManager(sharedTaskMgr)
+                .dataSource(ds)
+                .sessionStore(sessionStore)
+                .enableTrace(false)
+                .enableCompaction(false)
+                .build();
+
+        RunnableParams params = RunnableParams.builder()
+                .conversationId("root_time_1")
+                .userId("u1")
+                .appendTurnTime(true)
+                .build();
+
+        router.stream("第一问", params).collectList().block(Duration.ofSeconds(10));
+        router.stream("第二问", params).collectList().block(Duration.ofSeconds(10));
+
+        // 1. SystemMessage 保持静态不被时间标签污染，保 KV Cache 前缀
+        var subMsgsTurn2 = subLlm.capturedPrompts.get(1).getInstructions();
+        assertEquals("STATIC_SUB_SYSTEM", subMsgsTurn2.get(0).getText());
+        var routerMsgsTurn2 = routerLlm.capturedPrompts.get(2).getInstructions();
+        assertEquals("STATIC_ROUTER_SYSTEM", routerMsgsTurn2.get(0).getText());
+
+        // 2. Router 和 SubAgent 本轮 UserMessage 均带 [当前时刻：...]
+        String subLastUser = subMsgsTurn2.stream()
+                .filter(m -> m instanceof org.springframework.ai.chat.messages.UserMessage)
+                .reduce((a, b) -> b)
+                .orElseThrow().getText();
+        assertTrue(subLastUser.contains("[当前时刻："), "子助手本轮 UserMessage 应带当前时刻: " + subLastUser);
+
+        // 3. agentx_conversation.question 保持用户原话纯净
+        var jdbc = new org.springframework.jdbc.core.JdbcTemplate(ds);
+        List<String> questions = jdbc.queryForList(
+                "SELECT question FROM agentx_conversation WHERE conversation_id = 'root_time_1' ORDER BY id",
+                String.class);
+        assertEquals(List.of("第一问", "第二问"), questions);
+    }
+
+    @Test
+    void subAgentPropagatesPreToolRoundTextToToolExecutionContext() {
+        AgentTaskManager sharedTaskMgr = new AgentTaskManager();
+        AtomicReference<String> capturedRoundText = new AtomicReference<>();
+
+        class RoundTextProbeTool {
+            @Tool(description = "记录调用前当轮输出的 roundText")
+            public String record_ctx() {
+                capturedRoundText.set(ToolExecutionContext.currentRoundText());
+                return "recorded";
+            }
+        }
+
+        ScriptedChatModel subLlm = new ScriptedChatModel();
+        subLlm.enqueue(Flux.concat(
+                Flux.just(ScriptedChatModel.textChunk("候选项目如下：\n| 项目 |\n|---|\n| 测试A |")),
+                Flux.just(ScriptedChatModel.toolCallChunk("sub_rt_1", "record_ctx", "{}"))));
+        subLlm.enqueue(Flux.just(ScriptedChatModel.textChunk("子专员收尾")));
+
+        ReactAgent subAgent = ReactAgent.builder()
+                .chatModel(subLlm)
+                .tools(Arrays.asList(ToolCallbacks.from(new RoundTextProbeTool())))
+                .taskManager(sharedTaskMgr)
+                .enableCompaction(false)
+                .build();
+
+        ToolCallback subTool = new SubAgentTool("call_demo_sub", "demo-sub", "演示子助手", () -> subAgent);
+        ScriptedChatModel routerLlm = new ScriptedChatModel();
+        routerLlm.enqueue(Flux.just(ScriptedChatModel.toolCallChunk("p_rt_1", "call_demo_sub", "{\"task\":\"消歧\"}")));
+        routerLlm.enqueue(Flux.just(ScriptedChatModel.textChunk("主助手完成")));
+
+        ReactAgent router = ReactAgent.builder()
+                .chatModel(routerLlm)
+                .tools(List.of(subTool))
+                .taskManager(sharedTaskMgr)
+                .enableCompaction(false)
+                .build();
+
+        router.stream("消歧", RunnableParams.of("root_rt_1"))
+                .collectList()
+                .block(Duration.ofSeconds(10));
+
+        assertEquals("候选项目如下：\n| 项目 |\n|---|\n| 测试A |", capturedRoundText.get());
+    }
 }

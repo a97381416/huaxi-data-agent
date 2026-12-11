@@ -149,7 +149,7 @@ public class ResubmitLedgerTool {
         if (patches == null || patches.isEmpty()) {
             return "❌ 缺少修改内容（patches 为空）。重提必须携带本轮要生效的增量修改；若用户只想原样重提，请在 patches 里至少包含一条明确修改，或引导用户在主平台操作。";
         }
-        TaskLedgerSupport.TaskRef task = support.findMyTask(taskId, token, tenant);
+        TaskLedgerSupport.TaskRef task = support.findMyTask(taskId, uid, token, tenant);
         support.requireSubmitterTodoTask(task);
         TaskLedgerSupport.LedgerView view = support.loadLedgerView(task.ledgerId(), token, tenant);
         support.requireRejected(view);
@@ -312,7 +312,7 @@ public class ResubmitLedgerTool {
             if (plan.assigneeIds() == null || plan.assigneeIds().isEmpty()) {
                 return "❌ 该审批单缺少审核人信息，请重新发起 resubmitLedger。";
             }
-            TaskLedgerSupport.TaskRef task = support.findMyTask(taskId, token, tenant);
+            TaskLedgerSupport.TaskRef task = support.findMyTask(taskId, uid, token, tenant);
             support.requireSubmitterTodoTask(task);
             TaskLedgerSupport.LedgerView view = support.loadLedgerView(task.ledgerId(), token, tenant);
             support.requireRejected(view);
@@ -341,7 +341,7 @@ public class ResubmitLedgerTool {
         }
         List<String> reviewers = plan.assigneeIds();
 
-        TaskLedgerSupport.TaskRef task = support.findMyTask(taskId, token, tenant);
+        TaskLedgerSupport.TaskRef task = support.findMyTask(taskId, uid, token, tenant);
         support.requireSubmitterTodoTask(task);
         TaskLedgerSupport.LedgerView view = support.loadLedgerView(task.ledgerId(), token, tenant);
         support.requireRejected(view);

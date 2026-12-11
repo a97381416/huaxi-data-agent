@@ -26,6 +26,7 @@ public final class JsonRepairUtil {
         String s = stripFence(raw.trim());
         s = trimToWrapper(s);
         s = fixQuotes(s);
+        s = escapeEmbeddedQuotes(s);
         s = removeTrailingCommas(s);
         s = quoteBareKeys(s);
         s = fixInvalidEscapes(s);
@@ -77,6 +78,47 @@ public final class JsonRepairUtil {
     static String fixQuotes(String s) {
         return s.replace('“', '"').replace('”', '"')
                 .replace('‘', '\'').replace('’', '\'');
+    }
+
+    /**
+     * ③-b 内嵌引号转义：LLM 常在字符串值里夹带未转义的英文双引号
+     * （如 "evidence":"图片标注"如烟女帝"，无印章"），把朴素引号状态机打断。
+     * 启发式：字符串内的 {@code "} 只有下一个非空白字符是 , } ] : 时才算关闭符，
+     * 否则视为内容转义为 {@code \"}。对合法 JSON 是恒等变换（合法 JSON 中关闭符后必为结构性字符）。
+     */
+    static String escapeEmbeddedQuotes(String s) {
+        StringBuilder out = new StringBuilder(s.length() + 8);
+        boolean inString = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!inString) {
+                if (c == '"') {
+                    inString = true;
+                }
+                out.append(c);
+                continue;
+            }
+            if (c == '\\' && i + 1 < s.length()) {
+                out.append(c).append(s.charAt(++i));
+                continue;
+            }
+            if (c == '"') {
+                int j = i + 1;
+                while (j < s.length() && Character.isWhitespace(s.charAt(j))) {
+                    j++;
+                }
+                char next = j < s.length() ? s.charAt(j) : ',';
+                if (next == ',' || next == '}' || next == ']' || next == ':') {
+                    inString = false;
+                    out.append(c);
+                } else {
+                    out.append('\\').append('"');
+                }
+                continue;
+            }
+            out.append(c);
+        }
+        return out.toString();
     }
 
     /** ④ 去尾逗号：] 或 } 前的逗号 */

@@ -2,7 +2,11 @@ package com.llmetor.dataagent.dataagent.action.review;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.llmetor.dataagent.auth.HuaxiAuthContext;
 import com.llmetor.dataagent.dataagent.action.RestActionClient;
+import com.llmetor.dataagent.dataagent.review.precheck.poll.HuaxiTaskReadRepository;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -30,8 +34,15 @@ import java.util.Set;
  * <p>REST 失败/状态不符抛 {@link TaskFlowException}（携带面向 LLM 的话术），工具层统一
  * catch 后原样返回。ID 一律按字符串处理（19 位雪花超 JS 安全整数）。
  */
+@Slf4j
 @Component
 public class ReviewSupport {
+
+    /** 降级 REST 小页早停扫描参数（无共享只读库时替代原先 pageSize=200 大页盲扫） */
+    public static final int FALLBACK_SCAN_PAGE_SIZE = 20;
+    private static final int FALLBACK_MAX_SCAN_PAGES = 5;
+    private static final int USER_RESOLVE_PAGE_SIZE = 50;
+    private static final int USER_RESOLVE_MAX_PAGES = 3;
 
     /** 流程中断异常：消息直接面向 LLM/用户（❌ 前缀），工具层 catch 后原样返回 */
     public static class TaskFlowException extends RuntimeException {
@@ -44,8 +55,20 @@ public class ReviewSupport {
     public record ReviewTaskRef(String taskId, String instanceId, String ledgerId, String nodeType,
                                 String title, String category, String categoryLabel,
                                 Integer approveStatus, boolean partialFlag, String priority,
-                                String initiatorName, String createTime, boolean todo,
+                                String initiatorName, String createTime, String endTime,
+                                String opinion, String nodeName, boolean todo,
                                 boolean docLedger, JsonNode ledgerHeader) {
+
+        /** 兼容既有 15 参构造（todo 或单测桩场景缺省 done 专属字段） */
+        public ReviewTaskRef(String taskId, String instanceId, String ledgerId, String nodeType,
+                             String title, String category, String categoryLabel,
+                             Integer approveStatus, boolean partialFlag, String priority,
+                             String initiatorName, String createTime, boolean todo,
+                             boolean docLedger, JsonNode ledgerHeader) {
+            this(taskId, instanceId, ledgerId, nodeType, title, category, categoryLabel,
+                    approveStatus, partialFlag, priority, initiatorName, createTime,
+                    "", "", "", todo, docLedger, ledgerHeader);
+        }
 
         /** 特殊流程（紧急/特殊文件，需逐级协同审批）；非 doc 任务恒 false */
         public boolean isSpecial() {
@@ -70,8 +93,17 @@ public class ReviewSupport {
     private final RestActionClient restActionClient;
     private final ObjectMapper mapper = new ObjectMapper();
 
+    /** 共享只读库仓库（可选注入：存在时按主键+assignee 精准定位，零 200 条盲扫） */
+    @Autowired(required = false)
+    private HuaxiTaskReadRepository taskReadRepository;
+
     public ReviewSupport(RestActionClient restActionClient) {
         this.restActionClient = restActionClient;
+    }
+
+    /** 测试/手动装配注入共享只读库仓库 */
+    void setTaskReadRepository(HuaxiTaskReadRepository taskReadRepository) {
+        this.taskReadRepository = taskReadRepository;
     }
 
     // ── 身份/ID 解析 ──────────────────────────────────────────────────────────
@@ -100,12 +132,40 @@ public class ReviewSupport {
 
     // ── 任务定位 ──────────────────────────────────────────────────────────────
 
-    /** todo-page 优先、done-page 兜底扫描定位任务；不在名下返回 null（越权/不存在同口径） */
+    /** 兼容 3 参入口（自动尝试从登录态取 userId 走只读库精准定位，否则降级小页早停扫描） */
     public ReviewTaskRef findMyReviewTask(String taskId, String token, Long tenantId) {
+        return findMyReviewTask(taskId, HuaxiAuthContext.getCurrentUserIdOrNull(), token, tenantId);
+    }
+
+    /**
+     * 按 taskId 精准定位本人审核任务：
+     * <ol>
+     *   <li>优先查共享只读库 {@code ru_task/hi_task}（主键 + {@code assignee_id} 严格归属校验，1ms 出结果）；</li>
+     *   <li>无只读库或未拿到 userId 时，降级走小页（{@code pageSize=20}）早停扫描（不再写死 pageSize=200）。</li>
+     * </ol>
+     */
+    public ReviewTaskRef findMyReviewTask(String taskId, Long userId, String token, Long tenantId) {
         if (taskId == null || taskId.isBlank()) {
             return null;
         }
         String id = taskId.trim();
+        if (taskReadRepository != null && userId != null) {
+            try {
+                HuaxiTaskReadRepository.UserTaskRow row = taskReadRepository.findUserTaskById(userId, tenantId, id);
+                if (row != null) {
+                    JsonNode header = loadLedgerHeader(row.businessId(), token, tenantId);
+                    return new ReviewTaskRef(row.taskId(), row.instanceId(), row.businessId(), row.nodeType(),
+                            row.title(), row.category(), row.categoryLabel(), row.approveStatus(),
+                            row.partialFlag(), row.priority(), row.initiatorName(), row.createTime(),
+                            row.endTime(), row.opinion(), row.nodeName(), row.todo(),
+                            header != null, header);
+                }
+                // 共享库与主后端同源：主键+归属精确未命中即不在本人名下，直接返回 null（避免再盲扫 HTTP）
+                return null;
+            } catch (Exception e) {
+                log.warn("[review] 共享只读库按 taskId={} 精准定位失败，降级小页扫描：{}", id, e.getMessage());
+            }
+        }
         ReviewTaskRef ref = scanTaskPage(true, id, token, tenantId);
         if (ref == null) {
             ref = scanTaskPage(false, id, token, tenantId);
@@ -114,32 +174,48 @@ public class ReviewSupport {
     }
 
     private ReviewTaskRef scanTaskPage(boolean todo, String taskId, String token, Long tenantId) {
-        RestActionClient.ActionResult r = restActionClient.get(
-                "/task-center/task/" + (todo ? "todo-page" : "done-page"),
-                query("pageNo", "1", "pageSize", "200"), token, tenantId);
-        requireOk(r, "查询任务列表");
-        for (JsonNode t : r.data().path("list")) {
-            if (!taskId.equals(t.path("id").asText())) {
-                continue;
+        String path = "/task-center/task/" + (todo ? "todo-page" : "done-page");
+        int scanned = 0;
+        for (int pageNo = 1; pageNo <= FALLBACK_MAX_SCAN_PAGES; pageNo++) {
+            RestActionClient.ActionResult r = restActionClient.get(
+                    path, query("pageNo", String.valueOf(pageNo),
+                            "pageSize", String.valueOf(FALLBACK_SCAN_PAGE_SIZE)), token, tenantId);
+            requireOk(r, "查询任务列表");
+            JsonNode list = r.data().path("list");
+            long total = r.data().path("total").asLong(scanned + list.size());
+            if (!list.isArray() || list.isEmpty()) {
+                return null;
             }
-            String businessId = t.path("businessId").asText("");
-            JsonNode header = loadLedgerHeader(businessId, token, tenantId);
-            JsonNode approveStatus = t.path("approveStatus");
-            return new ReviewTaskRef(taskId,
-                    t.path("instanceId").asText(""),
-                    businessId,
-                    t.path("nodeType").asText(""),
-                    t.path("title").asText(""),
-                    t.path("category").asText(""),
-                    t.path("categoryLabel").asText(""),
-                    approveStatus.isNumber() ? approveStatus.asInt() : null,
-                    t.path("partialFlag").asBoolean(false),
-                    t.path("priority").asText(""),
-                    t.path("initiatorName").asText(""),
-                    t.path("createTime").asText(""),
-                    todo,
-                    header != null,
-                    header);
+            for (JsonNode t : list) {
+                if (!taskId.equals(t.path("id").asText())) {
+                    continue;
+                }
+                String businessId = t.path("businessId").asText("");
+                JsonNode header = loadLedgerHeader(businessId, token, tenantId);
+                JsonNode approveStatus = t.path("approveStatus");
+                return new ReviewTaskRef(taskId,
+                        t.path("instanceId").asText(""),
+                        businessId,
+                        t.path("nodeType").asText(""),
+                        t.path("title").asText(""),
+                        t.path("category").asText(""),
+                        t.path("categoryLabel").asText(""),
+                        approveStatus.isNumber() ? approveStatus.asInt() : null,
+                        t.path("partialFlag").asBoolean(false),
+                        t.path("priority").asText(""),
+                        t.path("initiatorName").asText(""),
+                        t.path("createTime").asText(""),
+                        t.path("endTime").asText(""),
+                        t.path("opinion").asText(""),
+                        t.path("nodeName").asText(""),
+                        todo,
+                        header != null,
+                        header);
+            }
+            scanned += list.size();
+            if (scanned >= total || list.size() < FALLBACK_SCAN_PAGE_SIZE) {
+                return null;
+            }
         }
         return null;
     }
@@ -324,32 +400,47 @@ public class ReviewSupport {
 
     /**
      * 用户 ID 列表 → 「姓名（部门）」展示映射（查不到的回退「用户ID {id}」）。
-     * 数据源 page-for-ignore-auth（含 deptName），一次分页内存匹配，避免逐 ID N+1。
+     * 数据源 page-for-ignore-auth（含 deptName），小页早停（目标 ID 全部命中或无下一页即停），
+     * 避免单次写死 100 条造成截断或过大响应。
      */
     public Map<String, String> resolveUserDisplayNames(List<String> ids, String token, Long tenantId) {
         Map<String, String> out = new LinkedHashMap<>();
         if (ids == null || ids.isEmpty()) {
             return out;
         }
+        Set<String> targetIds = new LinkedHashSet<>(ids);
         Map<String, String> known = new LinkedHashMap<>();
-        RestActionClient.ActionResult r = restActionClient.get(
-                "/system/user/page-for-ignore-auth",
-                query("pageNo", "1", "pageSize", "100"), token, tenantId);
-        if (r.success()) {
+        int scanned = 0;
+        for (int pageNo = 1; pageNo <= USER_RESOLVE_MAX_PAGES; pageNo++) {
+            RestActionClient.ActionResult r = restActionClient.get(
+                    "/system/user/page-for-ignore-auth",
+                    query("pageNo", String.valueOf(pageNo),
+                            "pageSize", String.valueOf(USER_RESOLVE_PAGE_SIZE)), token, tenantId);
+            if (!r.success()) {
+                break;
+            }
             JsonNode list = r.data().path("list");
+            long total = r.data().path("total").asLong(-1L);
             if (list.isMissingNode() || !list.isArray()) {
                 list = r.data();
             }
-            if (list.isArray()) {
-                for (JsonNode u : list) {
-                    String id = u.path("id").asText("");
-                    if (id.isEmpty()) {
-                        continue;
-                    }
-                    String dept = u.path("deptName").asText("");
-                    known.put(id, u.path("nickname").asText("")
-                            + (dept.isEmpty() ? "" : "（" + dept + "）"));
+            if (!list.isArray() || list.isEmpty()) {
+                break;
+            }
+            for (JsonNode u : list) {
+                String id = u.path("id").asText("");
+                if (id.isEmpty()) {
+                    continue;
                 }
+                String dept = u.path("deptName").asText("");
+                known.put(id, u.path("nickname").asText("")
+                        + (dept.isEmpty() ? "" : "（" + dept + "）"));
+            }
+            scanned += list.size();
+            if (known.keySet().containsAll(targetIds)
+                    || (total >= 0 && scanned >= total)
+                    || list.size() < USER_RESOLVE_PAGE_SIZE) {
+                break;
             }
         }
         for (String id : ids) {
@@ -360,22 +451,47 @@ public class ReviewSupport {
     }
 
     /**
-     * 审核办结后的「剩余待审」播报：统计本人 approval 节点待办条数（≤0 返回空串不播报）。
-     * 供 approve/reject/partial 执行成功回报尾部追加，支撑「连续审核」闭环。
+     * 审核办结后的「剩余待审」播报：统计本人 approval 节点待办条数（≤0 返回完成播报）。
+     * 优先走共享只读库 {@code COUNT(1)}；无只读库时降级为小页（pageSize=20）探测，避免拉 100 条大 JSON。
      */
     public String remainingTodoNote(String token, Long tenantId) {
+        return remainingTodoNote(HuaxiAuthContext.getCurrentUserIdOrNull(), token, tenantId);
+    }
+
+    public String remainingTodoNote(Long userId, String token, Long tenantId) {
         try {
+            if (taskReadRepository != null && userId != null) {
+                try {
+                    Integer dbCount = taskReadRepository.countUserApprovalTodos(userId, tenantId);
+                    if (dbCount != null) {
+                        if (dbCount <= 0) {
+                            return "\n🎉 您名下待审任务已全部办结。";
+                        }
+                        return "\n📌 您名下还有 " + dbCount + " 条待审任务，可对我说「继续审下一条」顺滑连审。";
+                    }
+                } catch (Exception e) {
+                    log.debug("[review] 只读库统计剩余待审失败，降级 REST 探测：{}", e.getMessage());
+                }
+            }
             RestActionClient.ActionResult r = restActionClient.get(
                     "/task-center/task/todo-page",
-                    query("pageNo", "1", "pageSize", "100"), token, tenantId);
+                    query("pageNo", "1", "pageSize", String.valueOf(FALLBACK_SCAN_PAGE_SIZE)), token, tenantId);
             if (!r.success()) {
                 return "";
             }
             int count = 0;
-            for (JsonNode t : r.data().path("list")) {
+            JsonNode list = r.data().path("list");
+            long serverTotal = r.data().path("total").asLong(list.size());
+            for (JsonNode t : list) {
                 if ("approval".equals(t.path("nodeType").asText(""))) {
                     count++;
                 }
+            }
+            if (count <= 0 && serverTotal <= list.size()) {
+                return "\n🎉 您名下待审任务已全部办结。";
+            }
+            if (serverTotal > list.size() && count > 0) {
+                return "\n📌 您名下还有 " + serverTotal + " 条待办任务，可对我说「继续审下一条」顺滑连审。";
             }
             if (count <= 0) {
                 return "\n🎉 您名下待审任务已全部办结。";

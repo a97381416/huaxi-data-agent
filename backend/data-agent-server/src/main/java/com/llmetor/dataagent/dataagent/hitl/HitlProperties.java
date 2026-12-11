@@ -24,8 +24,8 @@ public class HitlProperties {
     /** HITL 必选/阻塞卡在线原地等待超时（秒），默认 1800 秒（与 30 分钟有效期对齐，取消短期 60s 挂起窗口） */
     private int inlineAwaitSeconds = 1800;
 
-    /** 三期 HITL：可选轻量澄清卡（required=false）软超时（秒），默认 60 秒；超时自动按默认假设跳过不阻断会话 */
-    private int softAwaitSeconds = 60;
+    /** 三期 HITL：可选轻量澄清卡（required=false）等待上限（秒），默认 1800 秒（30 分钟，取消原 60s 短窗口） */
+    private int softAwaitSeconds = 1800;
 
     /** 会话级同类授权最大自动放行次数上限，默认 20 次 */
     private int grantMaxUses = 20;

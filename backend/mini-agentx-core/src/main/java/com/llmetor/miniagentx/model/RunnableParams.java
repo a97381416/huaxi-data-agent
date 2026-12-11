@@ -37,6 +37,8 @@ public class RunnableParams {
     private String parentSessionId;
     /** M-SA1：父级调用当前子 Agent 时的 toolCallId（用于 SSE 流事件溯源挂载） */
     private String parentToolCallId;
+    /** 是否在当前轮 UserMessage 尾部注入请求时刻（避免改写 SystemMessage 破坏 KV Cache） */
+    private boolean appendTurnTime = false;
 
     /** 返回有效的根窗口 ID（主 Agent 即自身 conversationId，子 Agent 为 rootConversationId） */
     public String effectiveRootConversationId() {
@@ -108,6 +110,11 @@ public class RunnableParams {
 
         public Builder parentToolCallId(String parentToolCallId) {
             params.parentToolCallId = parentToolCallId;
+            return this;
+        }
+
+        public Builder appendTurnTime(boolean appendTurnTime) {
+            params.appendTurnTime = appendTurnTime;
             return this;
         }
 

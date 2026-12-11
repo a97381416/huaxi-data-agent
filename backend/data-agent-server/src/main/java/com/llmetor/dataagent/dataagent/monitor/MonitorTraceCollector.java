@@ -47,6 +47,8 @@ public class MonitorTraceCollector implements TraceCollector {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate txTemplate;
     private final MessageJsonSerializer serializer = new MessageJsonSerializer();
+    /** 工具/外部 HTTP 单步 Span 落库（链路追踪块 2；构造内自建，幂等建表无害） */
+    private final com.llmetor.dataagent.dataagent.trace.TraceSpanStore spanStore;
     /** 异常检测派发器（Step 3，D3）：closeSession 终态后异步检测；Spring 侧启动后由 DodoAgent 注入 */
     private volatile com.llmetor.dataagent.dataagent.monitor.detect.DetectDispatcher detectDispatcher;
 
@@ -57,6 +59,7 @@ public class MonitorTraceCollector implements TraceCollector {
         txDef.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.txTemplate = new TransactionTemplate(
                 new DataSourceTransactionManager(dataSource), txDef);
+        this.spanStore = new com.llmetor.dataagent.dataagent.trace.TraceSpanStore(dataSource);
         createTable();
     }
 
@@ -359,6 +362,21 @@ public class MonitorTraceCollector implements TraceCollector {
             log.warn("[monitor-collector] closeSession 失败（不影响主流程）: convId={}, sessionId={}, status={}",
                     conversationId, sessionId, status, e);
             recordFailure();
+        }
+    }
+
+    /**
+     * 工具单步 Span（链路追踪块 1 内核回调）：委托 {@link TraceSpanStore} 落 agentx_trace_tool_span。
+     * 纯旁路：异常自吞仅 warn，绝不影响工具执行与对话主流程。
+     */
+    @Override
+    public void recordToolSpan(TraceCollector.ToolSpan span) {
+        try {
+            spanStore.saveToolSpan(span);
+        } catch (Exception e) {
+            log.warn("[monitor-collector] recordToolSpan 失败（不影响主流程）: convId={}, toolCallId={}",
+                    span == null ? null : span.conversationId(),
+                    span == null ? null : span.toolCallId(), e);
         }
     }
 

@@ -59,6 +59,16 @@ data-agent:
       user: postgres
       password: postgres666
   multimodal:
-    # DashScope OpenAI 兼容端点（qwen VL 系）
-    base-url: https://dashscope.aliyuncs.com/compatible-mode
-    api-key: sk-7160e62719964bc388dcbf516b5b423c
+    # 智谱 GLM-5.3-Flash（OpenAI 兼容；v4 路径。原 DashScope qwen VL 系端点已弃用）
+    base-url: https://open.bigmodel.cn/api/coding/paas
+    api-key: 8e4f77e95d53475e8641fb144009f6b6.UK3u2EdlwXl1NGq0
+    completions-path: /v4/chat/completions
+  review:
+    precheck:
+      # 【验证临时配置·阶段 6 还原】方案 A：direct-storage 只读直连平台 MinIO（2026-12-07 已对齐 infra_file_config#27）
+      file-fetch:
+        mode: direct-storage
+        storage-endpoint: http://192.168.2.49:19000
+        storage-bucket: huaxi
+        storage-access-key: minioadmin
+        storage-secret-key: fc156897fd26997ca0dcc36e928de90f

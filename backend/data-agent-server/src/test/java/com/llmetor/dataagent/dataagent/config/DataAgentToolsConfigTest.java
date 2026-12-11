@@ -17,7 +17,9 @@ import com.llmetor.dataagent.dataagent.action.review.ListCoauditOptionsTool;
 import com.llmetor.dataagent.dataagent.action.review.ListReviewTasksTool;
 import com.llmetor.dataagent.dataagent.action.review.OpenReviewWorkbenchTool;
 import com.llmetor.dataagent.dataagent.action.review.PartialApproveLedgerTool;
+import com.llmetor.dataagent.dataagent.action.review.PatchPrecheckDraftTool;
 import com.llmetor.dataagent.dataagent.action.review.PrefillReviewWorkbenchTool;
+import com.llmetor.dataagent.dataagent.action.review.QueryPrecheckEvidenceTool;
 import com.llmetor.dataagent.dataagent.action.review.RejectTaskTool;
 import com.llmetor.dataagent.dataagent.action.task.CancelConfirmTool;
 import com.llmetor.dataagent.dataagent.action.task.GetTaskDetailTool;
@@ -91,7 +93,9 @@ class DataAgentToolsConfigTest {
                 mock(RejectTaskTool.class),
                 mock(PartialApproveLedgerTool.class),
                 mock(OpenReviewWorkbenchTool.class),
-                mock(PrefillReviewWorkbenchTool.class));
+                mock(PrefillReviewWorkbenchTool.class),
+                mock(PatchPrecheckDraftTool.class),
+                mock(QueryPrecheckEvidenceTool.class));
 
         assertHasHitlTools("dataAnalysisTools", groups.dataAnalysisTools());
         assertHasHitlTools("declarantFillTools", groups.declarantFillTools());

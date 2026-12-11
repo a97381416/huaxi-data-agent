@@ -47,7 +47,7 @@ public class DataAgentToolsConfig {
     public record DeferredToolCandidates(List<ToolCallback> tools) {
     }
 
-    /** 延迟层候选：SQL 六工具 + M-E0 写通道 demo 工具（myPermissions）+ M-E1 任务处理组（5 个）+ M-E2 资料填报组（7 个，含草稿盘点 listMyDrafts）+ M-E3 审核处理组（6 个），经 tool_search 发现 */
+    /** 延迟层候选：SQL 六工具 + M-E0 写通道 demo 工具（myPermissions）+ M-E1 任务处理组（5 个）+ M-E2 资料填报组（7 个，含草稿盘点 listMyDrafts）+ M-E3 审核处理组（10 个，含对话微调 patchPrecheckDraft 与穿透追问 queryPrecheckEvidence），经 tool_search 发现 */
     @Bean
     public DeferredToolCandidates dataDeferredToolCandidates(
             com.llmetor.dataagent.dataagent.tools.ListTablesTool listTablesTool,
@@ -79,7 +79,9 @@ public class DataAgentToolsConfig {
             com.llmetor.dataagent.dataagent.action.review.RejectTaskTool rejectTaskTool,
             com.llmetor.dataagent.dataagent.action.review.PartialApproveLedgerTool partialApproveLedgerTool,
             com.llmetor.dataagent.dataagent.action.review.OpenReviewWorkbenchTool openReviewWorkbenchTool,
-            com.llmetor.dataagent.dataagent.action.review.PrefillReviewWorkbenchTool prefillReviewWorkbenchTool) {
+            com.llmetor.dataagent.dataagent.action.review.PrefillReviewWorkbenchTool prefillReviewWorkbenchTool,
+            com.llmetor.dataagent.dataagent.action.review.PatchPrecheckDraftTool patchPrecheckDraftTool,
+            com.llmetor.dataagent.dataagent.action.review.QueryPrecheckEvidenceTool queryPrecheckEvidenceTool) {
         return new DeferredToolCandidates(List.copyOf(Arrays.asList(ToolCallbacks.from(
                 listTablesTool, describeTablesTool, validateSqlTool,
                 executeSqlTool, calculateTool, timeTool, myPermissionsTool,
@@ -89,7 +91,8 @@ public class DataAgentToolsConfig {
                 openFillLocatorTool, openFillFormTool, prefillFillFormTool,
                 listReviewTasksTool, getReviewDetailTool, listCoauditOptionsTool,
                 approveTaskTool, rejectTaskTool, partialApproveLedgerTool,
-                openReviewWorkbenchTool, prefillReviewWorkbenchTool))));
+                openReviewWorkbenchTool, prefillReviewWorkbenchTool,
+                patchPrecheckDraftTool, queryPrecheckEvidenceTool))));
     }
 
     /**
@@ -140,7 +143,9 @@ public class DataAgentToolsConfig {
             com.llmetor.dataagent.dataagent.action.review.RejectTaskTool rejectTaskTool,
             com.llmetor.dataagent.dataagent.action.review.PartialApproveLedgerTool partialApproveLedgerTool,
             com.llmetor.dataagent.dataagent.action.review.OpenReviewWorkbenchTool openReviewWorkbenchTool,
-            com.llmetor.dataagent.dataagent.action.review.PrefillReviewWorkbenchTool prefillReviewWorkbenchTool) {
+            com.llmetor.dataagent.dataagent.action.review.PrefillReviewWorkbenchTool prefillReviewWorkbenchTool,
+            com.llmetor.dataagent.dataagent.action.review.PatchPrecheckDraftTool patchPrecheckDraftTool,
+            com.llmetor.dataagent.dataagent.action.review.QueryPrecheckEvidenceTool queryPrecheckEvidenceTool) {
 
         ToolCallback lookupGlossary = LookupGlossaryTool.builder().terms(glossaryCatalog.listAll()).build();
         ToolCallback todoWrite = TodoWriteTool.create();
@@ -169,7 +174,8 @@ public class DataAgentToolsConfig {
         List<ToolCallback> reviewerWorkflow = new ArrayList<>(Arrays.asList(ToolCallbacks.from(
                 listReviewTasksTool, getReviewDetailTool, listCoauditOptionsTool,
                 approveTaskTool, rejectTaskTool, partialApproveLedgerTool,
-                openReviewWorkbenchTool, prefillReviewWorkbenchTool)));
+                openReviewWorkbenchTool, prefillReviewWorkbenchTool,
+                patchPrecheckDraftTool, queryPrecheckEvidenceTool)));
         reviewerWorkflow.add(cancelConfirm);
         reviewerWorkflow.add(todoWrite);
         reviewerWorkflow.add(askUserQuestion);

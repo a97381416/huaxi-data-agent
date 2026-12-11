@@ -126,7 +126,7 @@ public class PartialApproveLedgerTool {
                 return verifyDone;
             }
         }
-        ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, token, tenant);
+        ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, uid, token, tenant);
         support.requireApprovalTodoTask(task);
         if (!task.docLedger()) {
             return "❌ 部分通过仅适用于资料台账任务（当前任务无关联台账）。非台账任务请用 approveTask/rejectTask。";
@@ -325,7 +325,7 @@ public class PartialApproveLedgerTool {
             if (stored == null || reqBody == null || !ACTION.equals(stored.action()) || !taskId.equals(stored.taskId())) {
                 return "❌ 审批单无效或与任务不匹配（" + confirmToken + "）。请重新发起 partialApproveLedger。";
             }
-            ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, token, tenant);
+            ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, uid, token, tenant);
             try {
                 support.requireApprovalTodoTask(task);
                 support.requireLedgerInReview(task);
@@ -346,7 +346,7 @@ public class PartialApproveLedgerTool {
                     + "请用最新计划里的确认令牌执行；没有最新计划就重新发起 partialApproveLedger 首轮调用。";
         }
 
-        ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, token, tenant);
+        ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, uid, token, tenant);
         try {
             support.requireApprovalTodoTask(task);
             support.requireLedgerInReview(task);
@@ -414,7 +414,7 @@ public class PartialApproveLedgerTool {
         }
         audit(uid, conversationId, "partial", task, confirmToken, true, "executed");
         return "✅ 部分通过完成\n- 任务 " + task.title() + "：已办结（部分通过）\n- 影响：" + outcomeNote + "\n"
-                + support.remainingTodoNote(token, tenant);
+                + support.remainingTodoNote(uid, token, tenant);
     }
 
     /** 同计划重签新令牌（现状守卫已通过、参数未变） */

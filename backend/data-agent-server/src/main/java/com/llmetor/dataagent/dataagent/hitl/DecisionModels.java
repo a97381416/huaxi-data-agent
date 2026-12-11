@@ -68,6 +68,14 @@ public final class DecisionModels {
 
     public static final String MODE_INLINE_RESUMED = "INLINE_RESUMED";
     public static final String MODE_NEED_RESUME = "NEED_RESUME";
+    /** 快轨直出 L3 终签：decide 已同步执行主平台写，前端据此跳过慢轨 resume */
+    public static final String MODE_FAST_TRACK_EXECUTED = "FAST_TRACK_EXECUTED";
+
+    /**
+     * 快轨直出决策单标记（agentx_decision.resolution_mode）：
+     * 决策单由 REST 快轨直出（不经 LLM），decide 批准后同步执行主平台写。
+     */
+    public static final String RESOLUTION_MODE_FAST_TRACK_DIRECT = "FAST_TRACK_DIRECT";
 
     public static final String GRANT_ACTIVE = "ACTIVE";
     public static final String GRANT_REVOKED = "REVOKED";
@@ -252,6 +260,28 @@ public final class DecisionModels {
     ) {
     }
 
+    /** 快轨终签执行后的「下一条高优待审」摘要（四桶优先级 P1&gt;P2&gt;P3&gt;P4 首条；查不到为 null） */
+    public record NextTask(String taskId, String title, String coverBrief) {
+    }
+
+    /** 快轨 L3 终签同步执行主平台写的结果（成功/漂移/超时未知/主平台业务失败） */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record ExecutionResult(
+            boolean success,
+            String message,
+            String errorCode,
+            Integer remainingTodoCount,
+            NextTask nextTask
+    ) {
+        public static ExecutionResult ok(String message, Integer remainingTodoCount, NextTask nextTask) {
+            return new ExecutionResult(true, message, null, remainingTodoCount, nextTask);
+        }
+
+        public static ExecutionResult fail(String errorCode, String message) {
+            return new ExecutionResult(false, message, errorCode, null, null);
+        }
+    }
+
     /** 审批响应体 */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record DecideResponse(
@@ -265,8 +295,17 @@ public final class DecisionModels {
             String answeredByName,
             String answeredAt,
             String resumePrompt,
-            HitlCardPayload decision
+            HitlCardPayload decision,
+            ExecutionResult executionResult,
+            HitlCardPayload verifyDecision
     ) {
+        /** 既有构造签名兼容（慢轨/问答/计划确认等无执行结果场景） */
+        public DecideResponse(String decisionId, String status, int revision, String mode, String grantId,
+                              String decisionOption, String userWords, String answeredByName,
+                              String answeredAt, String resumePrompt, HitlCardPayload decision) {
+            this(decisionId, status, revision, mode, grantId, decisionOption, userWords,
+                    answeredByName, answeredAt, resumePrompt, decision, null, null);
+        }
     }
 
     /** 消费结果枚举 */

@@ -56,7 +56,8 @@ public class OpenReviewWorkbenchTool {
     private final FillContextSupport fillSupport;
 
     @Tool(name = TOOL_NAME,
-            description = "打开审核工作台卡片（审核前必看明细之后调用）：同屏展示待审条目全景（附件可点击预览/下载原件、上次PM意见、审批轨迹）" +
+            description = "打开传统人工审核工作台卡片（兜底人工审核入口，仅在用户已明确指定唯一 taskId——如点击『开始审核该任务』——时调用；未锁定唯一任务严禁猜测调用）：" +
+                    "同屏展示待审条目全景（附件可点击预览/下载原件、上次PM意见、审批轨迹）" +
                     "并由用户在同一张卡上完成审核操作——通过 / 部分通过（PM 逐条判定）/ 驳回（选退回目标）+ 意见 + 特殊流程下级审批人。" +
                     "用户提交后返回结构化操作结果，直接按结果调用 approveTask / partialApproveLedger / rejectTask（系统再弹一次 L3 授权卡终签），" +
                     "严禁再用 ask_user_question 重复询问审核结论或意见。仅支持资料台账（doc）审核任务。")
@@ -87,7 +88,7 @@ public class OpenReviewWorkbenchTool {
         }
 
         try {
-            ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, token, tenant);
+            ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, uid, token, tenant);
             if (task == null) {
                 return "❌ 未在您的待办/已办中找到该任务（任务 ID 无效、已办结或不属于您）。请先用 listReviewTasks 确认任务 ID。";
             }

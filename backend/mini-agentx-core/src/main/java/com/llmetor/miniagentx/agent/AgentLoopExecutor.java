@@ -44,6 +44,8 @@ import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -283,6 +285,9 @@ public class AgentLoopExecutor {
         if (outputConverter != null) {
             userContent = query + "\n\n" + outputConverter.getFormat();
         }
+        if (params.isAppendTurnTime()) {
+            userContent = appendTurnTimeTag(userContent);
+        }
         UserMessage userMessage = new UserMessage(userContent);
         messages.add(userMessage);
         // 原始链 = 历史 + 本次新增（working 链会被压缩替换，original 只增不减）
@@ -301,6 +306,14 @@ public class AgentLoopExecutor {
         }
         // Fix B：从历史恢复延迟工具发现态（多轮续问与 resume 同样适用）
         restoreDiscoveredToolsFromHistory();
+    }
+
+    private static final DateTimeFormatter TURN_TIME_FMT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    private static String appendTurnTimeTag(String content) {
+        String base = content == null ? "" : content;
+        return base + "\n\n[当前时刻：" + LocalDateTime.now().format(TURN_TIME_FMT) + "]";
     }
 
     private String buildSystemPrompt() {
@@ -384,7 +397,11 @@ public class AgentLoopExecutor {
 
         if (resumeQuery != null && !resumeQuery.isBlank()) {
             String original = resumeState.getQuery() == null ? "无" : resumeState.getQuery();
-            messages.add(new UserMessage(RESUME_INTERRUPT_USER_PROMPT.formatted(original, resumeQuery)));
+            String resumeText = RESUME_INTERRUPT_USER_PROMPT.formatted(original, resumeQuery);
+            if (params.isAppendTurnTime()) {
+                resumeText = appendTurnTimeTag(resumeText);
+            }
+            messages.add(new UserMessage(resumeText));
         }
         // 已被中断轮落库的部分（user/assistant 到剥离点为止）不再重复追加
         historySize = (int) messages.stream().filter(m -> !(m instanceof SystemMessage)).count();
@@ -529,6 +546,9 @@ public class AgentLoopExecutor {
         int totalSerial = serialIndices.size();
         List<ToolCallExecutor.ToolExecutionOutcome> completedOutcomes = new ArrayList<>();
         boolean rejectAllTriggered = false;
+
+        // 单步 Span 归属：恢复重放沿用快照轮次（initMessagesFromResume 已回填 round/sessionId）
+        toolExecutor.setTraceContext(traceCollector, sessionId, round);
 
         for (int i = 0; i < mergedAll.size(); i++) {
             ToolCallExecutor.MergedToolCall call = mergedAll.get(i);
@@ -950,12 +970,15 @@ public class AgentLoopExecutor {
                 .toList();
 
         // 批量调用该轮的工具集合，填充对应的工具调用结果（用本轮工具映射——含已发现的延迟工具）
+        // 单步 Span 归属：会话/轮次/采集器按本批执行时刻快照，随工具结果旁路回调
+        toolExecutor.setTraceContext(traceCollector, sessionId, round);
         toolExecutor.executeAsync(calls, rs.toolMap, params, conversationId(), sessionId, interruptCtx, sink, emitLock,
                 toolPool,
                 (decId, currentCall, remainingCalls, completedOutcomes) -> preSaveHitlSnapshot(
                         decId, currentCall, remainingCalls, completedOutcomes),
                 (decId, parkedCall, remainingCalls, completedOutcomes) -> handleHitlPark(
                         decId, parkedCall, remainingCalls, completedOutcomes),
+                rs.textBuffer.toString(),
                 outcomes -> {
                     synchronized (AgentLoopExecutor.this) {
                         if (interruptCtx.isInterrupted() || terminalEmitted.get()) {

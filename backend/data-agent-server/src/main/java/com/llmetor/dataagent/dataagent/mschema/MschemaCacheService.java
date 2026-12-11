@@ -5,7 +5,7 @@ import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.scheduling.annotation.EnableScheduling;
+// import org.springframework.scheduling.annotation.EnableScheduling; // 定时任务统一停用
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
  */
 @Slf4j
 @Service
-@EnableScheduling
+// @EnableScheduling // 定时任务统一停用，恢复时取消本行与上方 import 注释（@PostConstruct 启动预热不受影响）
 public class MschemaCacheService {
 
     public static final String REDIS_KEY = "data-agent:mschema:schema";

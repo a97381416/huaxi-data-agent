@@ -6,6 +6,8 @@ import com.llmetor.miniagentx.interrupt.HitlParkException;
 import com.llmetor.miniagentx.interrupt.InterruptContext;
 import com.llmetor.miniagentx.model.AgentStreamEvent;
 import com.llmetor.miniagentx.model.RunnableParams;
+import com.llmetor.miniagentx.trace.TraceCollector;
+import com.llmetor.miniagentx.trace.TraceSpanContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.model.ToolContext;
@@ -75,11 +77,42 @@ public class ToolCallExecutor {
             "stageDraft"
     );
 
+    /** HITL（人工交互）工具白名单：这些工具一次调用要等用户点击，耗时口径与普通工具不同 */
+    public static final Set<String> HITL_TOOLS = Set.of(
+            "ask_user_question",
+            "confirm_plan"
+    );
+
+    /** HITL（人工交互）工具名前缀：open_fill_* / open_review_* 打开表单或评审面板等人工环节 */
+    private static final List<String> HITL_TOOL_PREFIXES = List.of("open_fill_", "open_review_");
+
+    /** errorMessage 截断长度（与落库表 text 列对齐，避免超长堆栈污染） */
+    private static final int SPAN_ERROR_MAX_LENGTH = 2000;
+
     private final ObjectMapper mapper = new ObjectMapper();
     private volatile Set<String> serialTools = DEFAULT_SERIAL_TOOLS;
+    /** 工具单步 Span 采集器（null = 不埋点；AgentLoopExecutor 每轮执行工具前注入） */
+    private volatile TraceCollector traceCollector;
+    /** Span 归属：当前执行会话 ID（主 Agent 为本次提问 sessionId，子 Agent 为其子会话 ID） */
+    private volatile String spanSessionId;
+    /** Span 归属：当前轮次 */
+    private volatile int spanRound;
 
     public void setSerialTools(Set<String> serialTools) {
         this.serialTools = serialTools == null ? Set.of() : Set.copyOf(serialTools);
+    }
+
+    /**
+     * 绑定工具单步 Span 埋点上下文（AgentLoopExecutor 每轮执行工具前调用）。
+     *
+     * <p>纯旁路可观测能力：collector 为 null 时仍会绑定 {@link TraceSpanContext}
+     * （供工具内外部 HTTP 拦截归属 toolCallId），但不再回调采集器；
+     * 无论是否埋点，均不改变工具执行语义。
+     */
+    public void setTraceContext(TraceCollector traceCollector, String sessionId, int round) {
+        this.traceCollector = traceCollector;
+        this.spanSessionId = sessionId;
+        this.spanRound = round;
     }
 
     public boolean isSerialTool(String toolName) {
@@ -132,11 +165,31 @@ public class ToolCallExecutor {
                              PreParkHook preParkHook,
                              ParkCallback onPark,
                              AllDoneCallback allDone) {
+        executeAsync(calls, toolMap, params, conversationId, parentSessionId, interruptCtx,
+                sink, emitLock, executor, preParkHook, onPark, null, allDone);
+    }
+
+    /** 扩展版：支持透传当轮调用工具前已输出的文本 roundText */
+    public void executeAsync(List<MergedToolCall> calls,
+                             Map<String, ToolCallback> toolMap,
+                             RunnableParams params,
+                             String conversationId,
+                             String parentSessionId,
+                             InterruptContext interruptCtx,
+                             Sinks.Many<AgentStreamEvent> sink,
+                             Object emitLock,
+                             ExecutorService executor,
+                             PreParkHook preParkHook,
+                             ParkCallback onPark,
+                             String roundText,
+                             AllDoneCallback allDone) {
+        // 单步 Span 归属快照：在批量入口一次性抓取，避免工作线程读到下一轮被改写的字段
+        SpanHint spanHint = captureSpanHint(params, conversationId);
         boolean hasSerial = calls.stream().anyMatch(c ->
                 isSerialTool(c.name()) || toolMap.get(c.name()) instanceof SubAgentTool);
         if (hasSerial) {
             executeSerialAsync(calls, toolMap, params, conversationId, parentSessionId, interruptCtx,
-                    sink, emitLock, executor, preParkHook, onPark, allDone);
+                    sink, emitLock, executor, preParkHook, onPark, roundText, spanHint, allDone);
             return;
         }
         int n = calls.size();
@@ -163,7 +216,7 @@ public class ToolCallExecutor {
                 try {
                     outcome = executeOne(call, toolMap, params, conversationId,
                             parentSessionId, interruptCtx, stepEmitter, sink, emitLock,
-                            null, null, preParkSaver, null);
+                            null, null, preParkSaver, null, roundText, spanHint);
                 } catch (HitlParkException parkEx) {
                     List<ToolExecutionOutcome> completedSnapshot = null;
                     List<MergedToolCall> remainingSnapshot = null;
@@ -251,6 +304,8 @@ public class ToolCallExecutor {
                                     ExecutorService executor,
                                     PreParkHook preParkHook,
                                     ParkCallback onPark,
+                                    String roundText,
+                                    SpanHint spanHint,
                                     AllDoneCallback allDone) {
         Consumer<AgentStreamEvent> stepEmitter = ev -> emit(sink, emitLock, ev);
         executor.execute(() -> {
@@ -286,7 +341,7 @@ public class ToolCallExecutor {
                 try {
                     outcome = executeOne(call, toolMap, params, conversationId,
                             parentSessionId, interruptCtx, stepEmitter, sink, emitLock,
-                            queueInfo, null, preParkSaver, rejectAllFlag);
+                            queueInfo, null, preParkSaver, rejectAllFlag, roundText, spanHint);
                 } catch (HitlParkException parkEx) {
                     log.info("[ToolCallExecutor] HITL 工具超时挂起，截断后续 {} 个工具: tool={}, decisionId={}",
                             Math.max(0, n - 1 - i), call.name(), parkEx.getDecisionId());
@@ -385,7 +440,8 @@ public class ToolCallExecutor {
                                             AtomicBoolean rejectAllFlag) {
         Consumer<AgentStreamEvent> stepEmitter = ev -> emit(sink, emitLock, ev);
         return executeOne(call, toolMap, params, conversationId, parentSessionId, interruptCtx,
-                stepEmitter, sink, emitLock, queueInfo, resumeDecisionId, preParkSaver, rejectAllFlag);
+                stepEmitter, sink, emitLock, queueInfo, resumeDecisionId, preParkSaver, rejectAllFlag,
+                null, captureSpanHint(params, conversationId));
     }
 
     /** 单个工具调用（同步执行，含 ToolStart 发射与 toolParams 注入） */
@@ -401,7 +457,9 @@ public class ToolCallExecutor {
                                             ToolExecutionContext.HitlQueueInfo queueInfo,
                                             String resumeDecisionId,
                                             Consumer<String> preParkSaver,
-                                            AtomicBoolean rejectAllFlag) {
+                                            AtomicBoolean rejectAllFlag,
+                                            String roundText,
+                                            SpanHint spanHint) {
         ToolCallback callback = toolMap.get(call.name());
         String effectiveArgs = normalizeArgs(call.arguments());
 
@@ -411,59 +469,88 @@ public class ToolCallExecutor {
 
         emit(sink, emitLock, AgentStreamEvent.toolStart(call.name(), call.id(), maskSensitiveArgs(effectiveArgs)));
 
-        if (callback == null) {
-            String err = "{\"error\":\"不存在名为 '" + call.name() + "' 的工具\",\"tool\":\"" + call.name() + "\"}";
-            log.warn("工具不存在: {}", call.name());
-            return new ToolExecutionOutcome(call.id(), call.name(), effectiveArgs, err, false);
-        }
-
-        String result;
-        boolean success;
+        // 单步 Span 埋点（纯旁路）：先绑定 toolCallId 线程上下文（供工具内外部 HTTP 归属），
+        // finally 记录精确毫秒耗时并恢复外层快照；埋点异常全自吞，不改变工具返回值/异常/超时语义
+        long spanStartedAt = System.currentTimeMillis();
+        TraceSpanContext.Scope spanScope = TraceSpanContext.open(
+                spanHint.conversationId(), spanHint.sessionId(), spanHint.round(),
+                call.id(), spanHint.agentCode());
+        boolean spanSuccess = false;
+        String spanError = null;
         try {
-            Map<String, Object> ctxMap = new LinkedHashMap<>();
-            ctxMap.put("userId", params.getUserId() == null ? "" : params.getUserId());
-            ctxMap.put("conversationId", conversationId);
-            ctxMap.put("runnableParams", params);
-            ctxMap.put("toolCallId", call.id());
-            if (parentSessionId != null) {
-                ctxMap.put("parentSessionId", parentSessionId);
+            if (callback == null) {
+                String err = "{\"error\":\"不存在名为 '" + call.name() + "' 的工具\",\"tool\":\"" + call.name() + "\"}";
+                log.warn("工具不存在: {}", call.name());
+                spanError = "工具不存在: " + call.name();
+                return new ToolExecutionOutcome(call.id(), call.name(), effectiveArgs, err, false);
             }
-            if (stepEmitter != null) {
-                ctxMap.put("stepEmitter", stepEmitter);
-            }
-            if (interruptCtx != null) {
-                ctxMap.put("interruptContext", interruptCtx);
-            }
-            ToolContext toolContext = new ToolContext(ctxMap);
-            // UI_BLOCK 归轮：子 Agent 取父会话（根轮次）sessionId，主 Agent 取本次执行 sessionId
-            String rootSessionId = (params != null && params.isSubAgent()
-                    && params.getParentSessionId() != null && !params.getParentSessionId().isBlank())
-                    ? params.getParentSessionId() : parentSessionId;
-            ToolExecutionContext.set(params, conversationId, call.id(), call.name(), stepEmitter,
-                    queueInfo, resumeDecisionId, preParkSaver, rejectAllFlag, rootSessionId);
+
+            String result;
+            boolean success;
             try {
-                result = callback.call(effectiveArgs, toolContext);
-            } finally {
-                ToolExecutionContext.clear();
-            }
-            if (result == null) {
-                result = "{\"error\":\"工具返回空结果\",\"tool\":\"" + call.name() + "\"}";
-                success = false;
-            } else {
-                success = true;
-            }
-        } catch (HitlParkException parkEx) {
-            throw parkEx;
-        } catch (Exception e) {
-            HitlParkException parkEx = unwrapHitlParkException(e);
-            if (parkEx != null) {
+                Map<String, Object> ctxMap = new LinkedHashMap<>();
+                ctxMap.put("userId", params.getUserId() == null ? "" : params.getUserId());
+                ctxMap.put("conversationId", conversationId);
+                ctxMap.put("runnableParams", params);
+                ctxMap.put("toolCallId", call.id());
+                if (parentSessionId != null) {
+                    ctxMap.put("parentSessionId", parentSessionId);
+                }
+                if (stepEmitter != null) {
+                    ctxMap.put("stepEmitter", stepEmitter);
+                }
+                if (interruptCtx != null) {
+                    ctxMap.put("interruptContext", interruptCtx);
+                }
+                ToolContext toolContext = new ToolContext(ctxMap);
+                // UI_BLOCK 归轮：子 Agent 取父会话（根轮次）sessionId，主 Agent 取本次执行 sessionId
+                String rootSessionId = (params != null && params.isSubAgent()
+                        && params.getParentSessionId() != null && !params.getParentSessionId().isBlank())
+                        ? params.getParentSessionId() : parentSessionId;
+                ToolExecutionContext.set(params, conversationId, call.id(), call.name(), stepEmitter,
+                        queueInfo, resumeDecisionId, preParkSaver, rejectAllFlag, rootSessionId, roundText);
+                try {
+                    result = callback.call(effectiveArgs, toolContext);
+                } finally {
+                    ToolExecutionContext.clear();
+                }
+                if (result == null) {
+                    result = "{\"error\":\"工具返回空结果\",\"tool\":\"" + call.name() + "\"}";
+                    success = false;
+                    spanError = "工具返回空结果";
+                } else {
+                    success = true;
+                }
+            } catch (HitlParkException parkEx) {
                 throw parkEx;
+            } catch (Exception e) {
+                HitlParkException parkEx = unwrapHitlParkException(e);
+                if (parkEx != null) {
+                    throw parkEx;
+                }
+                log.warn("工具执行失败: {} - {}", call.name(), e.getMessage());
+                result = errorJson(call.name(), "工具调用失败：" + safeMessage(e));
+                success = false;
+                spanError = safeMessage(e);
             }
-            log.warn("工具执行失败: {} - {}", call.name(), e.getMessage());
-            result = errorJson(call.name(), "工具调用失败：" + safeMessage(e));
-            success = false;
+            spanSuccess = success;
+            return new ToolExecutionOutcome(call.id(), call.name(), effectiveArgs, result, success);
+        } catch (RuntimeException e) {
+            if (e instanceof HitlParkException || unwrapHitlParkException(e) != null) {
+                // HITL 正常挂起等待人工：不是失败（否则块 3「success=false 即报错」会把等待全部计成 ❌），
+                // 固定文案便于上层与真实失败区分；异常照旧向上抛，挂起语义不变
+                spanSuccess = true;
+                spanError = "HITL挂起等待人工处理";
+            } else {
+                // 其余原生语义异常：只补 Span 失败摘要，异常照旧向上抛（不被埋点吞掉）
+                spanError = String.valueOf(e);
+            }
+            throw e;
+        } finally {
+            spanScope.close();
+            recordToolSpan(spanHint, call, spanTypeOf(callback, call.name()),
+                    spanStartedAt, System.currentTimeMillis(), spanSuccess, spanError);
         }
-        return new ToolExecutionOutcome(call.id(), call.name(), effectiveArgs, result, success);
     }
 
     /**
@@ -545,6 +632,74 @@ public class ToolCallExecutor {
             cur = cur.getCause();
         }
         return null;
+    }
+
+    // ==================== 工具单步 Span 埋点（纯旁路） ====================
+
+    /**
+     * 单步 Span 归属快照：批量执行入口一次性抓取会话/轮次/Agent 标识，
+     * 避免工作线程在轮次切换后读到被改写的字段。
+     */
+    private record SpanHint(TraceCollector collector, String conversationId, String sessionId,
+                            int round, String agentCode) {
+    }
+
+    /** 抓取当前轮次的 Span 归属快照（collector 为 null 时仅维护 toolCallId 上下文，不回调采集器） */
+    private SpanHint captureSpanHint(RunnableParams params, String conversationId) {
+        String agentCode = (params != null && params.getAgentCode() != null && !params.getAgentCode().isBlank())
+                ? params.getAgentCode() : "router";
+        // 归一口径与 openSession/trace 一致：子 Agent 的 Span 挂到根会话，列表按 conversationId 聚合才不漏
+        String rootConvId = params != null ? params.effectiveRootConversationId() : conversationId;
+        String effConvId = (rootConvId == null || rootConvId.isBlank()) ? conversationId : rootConvId;
+        String sessionId = spanSessionId == null ? "" : spanSessionId;
+        return new SpanHint(traceCollector, effConvId, sessionId, spanRound, agentCode);
+    }
+
+    /**
+     * spanType 判定（零 LLM 成本纯规则）：
+     * 子智能体委派工具 → subagent；人工交互工具（ask_user_question / confirm_plan /
+     * open_fill_* / open_review_*）→ hitl；其余 → tool。
+     */
+    static String spanTypeOf(ToolCallback callback, String toolName) {
+        if (callback instanceof SubAgentTool) {
+            return TraceCollector.SPAN_SUBAGENT;
+        }
+        String name = toolName == null ? "" : toolName;
+        if (HITL_TOOLS.contains(name)) {
+            return TraceCollector.SPAN_HITL;
+        }
+        for (String prefix : HITL_TOOL_PREFIXES) {
+            if (name.startsWith(prefix)) {
+                return TraceCollector.SPAN_HITL;
+            }
+        }
+        return TraceCollector.SPAN_TOOL;
+    }
+
+    /** 旁路回调采集器记录单步 Span：任何异常（含采集器内部抛错）一律自吞，绝不影响工具主流程 */
+    private void recordToolSpan(SpanHint spanHint, MergedToolCall call, String spanType,
+                                long startedAt, long endedAt, boolean success, String errorMessage) {
+        TraceCollector collector = spanHint.collector();
+        if (collector == null) {
+            return;
+        }
+        try {
+            collector.recordToolSpan(new TraceCollector.ToolSpan(
+                    spanHint.conversationId(), spanHint.sessionId(), spanHint.round(),
+                    call.id(), spanHint.agentCode(), call.name(), spanType,
+                    startedAt, endedAt, Math.max(0L, endedAt - startedAt),
+                    success, truncate(errorMessage, SPAN_ERROR_MAX_LENGTH)));
+        } catch (Exception e) {
+            log.debug("[ToolCallExecutor] recordToolSpan 失败（旁路自吞，不影响工具执行）: tool={}, toolCallId={}",
+                    call.name(), call.id(), e);
+        }
+    }
+
+    private static String truncate(String text, int max) {
+        if (text == null) {
+            return null;
+        }
+        return text.length() <= max ? text : text.substring(0, max);
     }
 
     private static void emit(Sinks.Many<AgentStreamEvent> sink, Object lock, AgentStreamEvent event) {

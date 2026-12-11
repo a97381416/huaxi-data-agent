@@ -100,6 +100,7 @@ class HitlPhase3Test {
         HitlCardPayload pending = waitForPending("conv-q-1");
         assertEquals(TYPE_QUESTION, pending.type());
         assertFalse(pending.allowSessionGrant());
+        assertTrue(pending.remainingSeconds() > 1700); // 取消 60s/10min 限制，统一对齐 30 分钟有效期
 
         // 安全红线：收集型绝不允许使用 ALLOW_SESSION
         assertThrows(ResponseStatusException.class, () -> decisionService.decide(
@@ -123,12 +124,13 @@ class HitlPhase3Test {
 
     @Test
     void questionSoftTimeout_doesNotParkSession() {
+        assertEquals(1800, props.getSoftAwaitSeconds());
         props.setInlineAwaitSeconds(1);
         String out = askTool.askUserQuestion(
                 List.of(new AskUserQuestionTool.QuestionItem("Q1", "统计周期？", "single", List.of("本季度", "本年度"), true)),
                 null, "1001", "conv-q-timeout"
         );
-        assertTrue(out.contains("60 秒内未作答") || out.contains("默认假设"));
+        assertTrue(out.contains("30 分钟超时") || out.contains("默认假设"));
         List<HitlCardPayload> all = decisionService.listByConversation(1001L, "conv-q-timeout");
         assertEquals(1, all.size());
         assertEquals(STATUS_TIMED_OUT_SOFT, all.get(0).status());
@@ -427,6 +429,56 @@ class HitlPhase3Test {
         } finally {
             ToolExecutionContext.clear();
         }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void question_autoBackfillsContextMarkdownFromRoundText_whenContextMarkdownBlank() throws Exception {
+        props.setInlineAwaitSeconds(5);
+        String roundTable = "| 项目 | 完备率 |\n|---|---|\n| 南三高速一期 | 78.5% |\n| 南三高速二期 | 42.0% |";
+        RunnableParams rp = RunnableParams.builder().conversationId("conv-rt-1").userId("1001").build();
+        List<AskUserQuestionTool.QuestionItem> qs = List.of(
+                new AskUserQuestionTool.QuestionItem("Q1", "请选择要分析的项目：", "single",
+                        List.of("南三高速一期", "南三高速二期"), true));
+
+        // 1. contextMarkdown 为空时自动回填 ToolExecutionContext.currentRoundText()
+        CompletableFuture<String> f1 = CompletableFuture.supplyAsync(() -> {
+            ToolExecutionContext.set(rp, "conv-rt-1", "tc-rt-1", AskUserQuestionTool.TOOL_NAME,
+                    null, null, null, null, null, "sess-rt-1", roundTable);
+            try {
+                return askTool.askUserQuestion(qs, "请确认分析对象", true, null, "1001", "conv-rt-1");
+            } finally {
+                ToolExecutionContext.clear();
+            }
+        });
+
+        HitlCardPayload pending1 = waitForPending("conv-rt-1");
+        Map<String, Object> raw1 = (Map<String, Object>) pending1.rawPayload();
+        assertEquals(roundTable, raw1.get("contextMarkdown"));
+        decisionService.decide(pending1.decisionId(), 1001L, "张三", "127.0.0.1",
+                new DecideRequest(OPTION_SUBMIT_ANSWERS, pending1.revision(), "cmd-rt-1", null,
+                        Map.of("Q1", "南三高速一期")));
+        assertTrue(f1.get().contains("南三高速一期"));
+
+        // 2. 显式传入 contextMarkdown 时保持显式值，不被 roundText 覆盖
+        RunnableParams rp2 = RunnableParams.builder().conversationId("conv-rt-2").userId("1001").build();
+        CompletableFuture<String> f2 = CompletableFuture.supplyAsync(() -> {
+            ToolExecutionContext.set(rp2, "conv-rt-2", "tc-rt-2", AskUserQuestionTool.TOOL_NAME,
+                    null, null, null, null, null, "sess-rt-2", "被忽略的轮次文本");
+            try {
+                return askTool.askUserQuestion(qs, "请确认分析对象", true, "显式上下文", "1001", "conv-rt-2");
+            } finally {
+                ToolExecutionContext.clear();
+            }
+        });
+
+        HitlCardPayload pending2 = waitForPending("conv-rt-2");
+        Map<String, Object> raw2 = (Map<String, Object>) pending2.rawPayload();
+        assertEquals("显式上下文", raw2.get("contextMarkdown"));
+        decisionService.decide(pending2.decisionId(), 1001L, "张三", "127.0.0.1",
+                new DecideRequest(OPTION_SUBMIT_ANSWERS, pending2.revision(), "cmd-rt-2", null,
+                        Map.of("Q1", "南三高速二期")));
+        assertTrue(f2.get().contains("南三高速二期"));
     }
 
     private HitlCardPayload waitForPending(String convId) throws InterruptedException {

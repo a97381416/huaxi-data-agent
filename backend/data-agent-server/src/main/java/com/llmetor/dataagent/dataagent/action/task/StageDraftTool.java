@@ -94,7 +94,7 @@ public class StageDraftTool {
             if (denied != null) {
                 return denied;
             }
-            TaskLedgerSupport.TaskRef task = support.findMyTask(taskId, token, tenant);
+            TaskLedgerSupport.TaskRef task = support.findMyTask(taskId, uid, token, tenant);
             support.requireSubmitterTodoTask(task);
             TaskLedgerSupport.LedgerView view = support.loadLedgerView(task.ledgerId(), token, tenant);
             support.requireRejected(view);
