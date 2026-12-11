@@ -535,7 +535,7 @@ public class MonitorDiagnoseService {
                 }
                 yield Flux.just(DiagnoseEvent.error(message != null ? message : "诊断执行出错"));
             }
-            case PAUSED, COMPLETE, HITL_REQUEST, HITL_RESOLVED, HITL_WITHDRAWN, FILL_FORM_PREFILL, UI_BLOCK -> Flux.empty();  // 诊断不可中断；HITL/UI 卡与终态忽略
+            case PAUSED, COMPLETE, HITL_REQUEST, HITL_RESOLVED, HITL_WITHDRAWN, FILL_FORM_PREFILL, UI_BLOCK, PRECHECK_DRAFT_PATCH -> Flux.empty();  // 诊断不可中断；HITL/UI 卡与终态忽略
         };
     }
 

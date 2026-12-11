@@ -81,4 +81,19 @@ public class CompositeTraceCollector implements TraceCollector {
             }
         }
     }
+
+    @Override
+    public void recordToolSpan(ToolSpan span) {
+        for (TraceCollector d : delegates) {
+            try {
+                d.recordToolSpan(span);
+            } catch (Exception e) {
+                log.warn("[trace-collector] recordToolSpan 失败（{}，不影响主流程）: convId={}, tool={}, toolCallId={}",
+                        d.getClass().getSimpleName(),
+                        span == null ? null : span.conversationId(),
+                        span == null ? null : span.toolName(),
+                        span == null ? null : span.toolCallId(), e);
+            }
+        }
+    }
 }

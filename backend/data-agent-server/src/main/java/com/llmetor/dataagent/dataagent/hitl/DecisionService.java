@@ -2,13 +2,16 @@ package com.llmetor.dataagent.dataagent.hitl;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.llmetor.dataagent.dataagent.action.ActionAuditLogger;
 import com.llmetor.dataagent.dataagent.action.ConfirmTokenService;
+import com.llmetor.dataagent.dataagent.action.review.ReviewFastSubmitService;
 import com.llmetor.dataagent.dataagent.hitl.DecisionModels.*;
 import static com.llmetor.dataagent.dataagent.hitl.DecisionModels.*;
 import com.llmetor.miniagentx.agent.ToolExecutionContext;
 import com.llmetor.miniagentx.model.AgentStreamEvent;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -51,12 +54,26 @@ public class DecisionService {
 
     private static final DateTimeFormatter TS_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
+    /** 快轨执行未预期异常的降级错误码（前端按失败提示人工处理，decision 卡片保持已签字态） */
+    private static final String ERROR_EXECUTION = "EXECUTION_ERROR";
+
     private final JdbcTemplate jdbc;
     private final TransactionTemplate txTemplate;
     private final ObjectMapper objectMapper;
     private final ConfirmTokenService confirmTokenService;
     private final HitlProperties properties;
     private final DecisionAwaitRegistry awaitRegistry;
+    /**
+     * 快轨直出 L3 终签执行器（{@code resolution_mode='FAST_TRACK_DIRECT'} 的决策单在
+     * {@code ALLOW_ONCE} 批准后同步执行主平台写）。字段注入 + {@link Lazy} 断开
+     * hitl ↔ review 构造环；单测手动构造时可保持 null（快轨执行路径不生效）。
+     */
+    @Autowired(required = false)
+    @Lazy
+    private ReviewFastSubmitService fastSubmitService;
+    /** 快轨执行未预期异常的兜底审计（字段注入，单测手动构造时可为 null） */
+    @Autowired(required = false)
+    private ActionAuditLogger auditLogger;
     /** 表单挂起期间对话轮次预填命中标记（decisionId → 本轮是否调用过 prefill_fill_form） */
     private final ConcurrentHashMap<String, AtomicBoolean> turnPrefillWatch = new ConcurrentHashMap<>();
 
@@ -252,7 +269,7 @@ public class DecisionService {
         return awaitDecision(decisionId, true);
     }
 
-    /** 三期 HITL：savePrePark=true 走长窗口在线等待（默认 1800s）；savePrePark=false（可选澄清）走轻量软等待（默认 60s） */
+    /** 三期 HITL：savePrePark=true 落挂起快照走长窗口在线等待（默认 1800s）；savePrePark=false（可选澄清）不落挂起快照，同样对齐最大 30 分钟等待窗口 */
     public DecisionAwaitRegistry.AwaitResult awaitDecision(String decisionId, boolean savePrePark) {
         if (savePrePark) {
             ToolExecutionContext.savePreParkState(decisionId);
@@ -263,7 +280,7 @@ public class DecisionService {
         return awaitRegistry.registerAndAwait(decisionId, timeoutSec, this::findById);
     }
 
-    /** 三期 HITL：收集型问答 60s 超时软收尾（不卡死会话，发 HITL_WITHDRAWN） */
+    /** 三期 HITL：收集型问答超时软收尾（不卡死会话，发 HITL_WITHDRAWN） */
     public void markSoftTimedOut(String decisionId) {
         if (!StringUtils.hasText(decisionId)) {
             return;
@@ -274,7 +291,7 @@ public class DecisionService {
         if (updated > 0) {
             DecisionEntity entity = findById(decisionId);
             emitWithdrawn(entity);
-            log.info("[hitl] 收集型问答软超时自动跳过: decisionId={}", decisionId);
+            log.info("[hitl] 收集型问答超时自动跳过: decisionId={}", decisionId);
         }
     }
 
@@ -324,6 +341,11 @@ public class DecisionService {
             log.info("[hitl] 命中幂等重放: decisionId={}, commandId={}", decisionId, req.commandId());
             String prevMode = StringUtils.hasText(entity.resolutionMode())
                     ? entity.resolutionMode() : MODE_NEED_RESUME;
+            // 快轨单的重放响应同样标记已执行，前端据此跳过慢轨 resume；拒绝态沿用慢轨口径
+            if (RESOLUTION_MODE_FAST_TRACK_DIRECT.equals(prevMode)) {
+                prevMode = OPTION_ALLOW_ONCE.equals(entity.decisionOption())
+                        ? MODE_FAST_TRACK_EXECUTED : MODE_NEED_RESUME;
+            }
             return buildDecideResponse(entity, prevMode);
         }
 
@@ -343,6 +365,10 @@ public class DecisionService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "该审批单当前状态不可操作（" + entity.status() + "），请刷新页面");
         }
+
+        // 快轨直出标记必须在事务覆写 resolution_mode 之前从 entity 读取：
+        // 批准（ALLOW_ONCE）后同步执行主平台写，不等待、不重发
+        final boolean fastTrack = RESOLUTION_MODE_FAST_TRACK_DIRECT.equals(entity.resolutionMode());
 
         // 5. 乐观锁版本校验
         int expectedRev = req.revision() != null ? req.revision() : entity.revision();
@@ -407,11 +433,45 @@ public class DecisionService {
         DecisionAwaitRegistry.AwaitResult awaitResult = buildAwaitResult(targetStatus, option, userWords, grantId, answerJsonStr);
         boolean inlineResumed = awaitRegistry.tryComplete(decisionId, awaitResult);
         String mode = inlineResumed ? MODE_INLINE_RESUMED : MODE_NEED_RESUME;
-        jdbc.update("UPDATE agentx_decision SET resolution_mode = ? WHERE decision_id = ?", mode, decisionId);
+        final boolean fastTrackExecuted = fastTrack && OPTION_ALLOW_ONCE.equals(option)
+                && fastSubmitService != null;
+        if (fastTrackExecuted) {
+            mode = MODE_FAST_TRACK_EXECUTED;
+        }
+        // resolution_mode 覆写守卫生效于快轨单：FAST_TRACK_DIRECT 标记不能被本次覆写抹成
+        // NEED_RESUME（快轨单无等待线程，tryComplete 恒 false），否则执行链路/重放识别即丢失。
+        jdbc.update("UPDATE agentx_decision SET resolution_mode = ? WHERE decision_id = ? "
+                        + "AND (resolution_mode IS NULL OR resolution_mode <> ?)",
+                mode, decisionId, RESOLUTION_MODE_FAST_TRACK_DIRECT);
         DecisionEntity refreshed = findById(decisionId);
 
         log.info("[hitl] 用户决策完成: decisionId={}, type={}, option={}, status={}, mode={}, actor={}({}), grantId={}",
                 decisionId, entity.type(), option, targetStatus, mode, currentUserName, currentUserId, grantId);
+
+        if (fastTrackExecuted) {
+            // 快轨闭环：签字已落库（APPROVED）→ 同步执行主平台写（外部 HTTP 不进事务）
+            ExecutionResult executionResult;
+            HitlCardPayload verifyDecision = null;
+            try {
+                ReviewFastSubmitService.FastExecuteOutcome outcome = fastSubmitService.executeApprovedDecision(
+                        decisionId, currentUserId, currentUserName, entity.conversationId());
+                executionResult = outcome.executionResult();
+                verifyDecision = outcome.verifyDecision();
+            } catch (Exception e) {
+                // 最外层兜底：执行器内部已自处理已知失败（漂移/超时未知/主平台业务失败），
+                // 此处只兜未预期异常，防止 decide 整体 500 导致 executionResult 丢失；
+                // 决策单保持已签字态（APPROVED）不动，用户无法重试也不落脏写。
+                String summary = summarizeException(e);
+                executionResult = ExecutionResult.fail(ERROR_EXECUTION,
+                        "快轨执行异常：" + summary);
+                log.error("[hitl] 快轨执行未预期异常（决策单保留已签字态）: decisionId={}, err={}",
+                        decisionId, summary, e);
+                auditFastTrackExecutionError(entity.conversationId(), currentUserId, entity, decisionId, summary);
+            }
+            DecisionEntity afterExecute = findById(decisionId);
+            return buildDecideResponse(afterExecute != null ? afterExecute : refreshed, mode,
+                    executionResult, verifyDecision);
+        }
         return buildDecideResponse(refreshed, mode);
     }
 
@@ -628,7 +688,14 @@ public class DecisionService {
         }).toList();
     }
 
-    /** 开新填报向导卡前清理同会话残留的旧 FILL_* 待决单，确保单焦点槽位干净 */
+    /**
+     * 开新填报向导卡前清理同会话残留的旧 FILL_* 待决单，确保单焦点槽位干净。
+     *
+     * <p>本轮处于「表单挂起期对话协同」watch 保护中的决策单除外（见
+     * {@link #beginTurnPrefillWatch}）：用户在表单卡挂起期间发协同消息时，AI 回复内再次调用
+     * 填报工具（open_fill_locator / open_fill_form）不得把用户正在填写的表单卡顶掉，
+     * 与 {@link #markSupersededExceptFillForm} 的 FILL_FORM 保活语义保持一致。</p>
+     */
     public List<HitlCardPayload> supersedePendingFillWizard(String conversationId, long userId) {
         if (!StringUtils.hasText(conversationId)) {
             return List.of();
@@ -640,12 +707,25 @@ public class DecisionService {
         if (pending.isEmpty()) {
             return List.of();
         }
-        jdbc.update(
-                "UPDATE agentx_decision SET status = ?, revision = revision + 1 "
-                        + "WHERE conversation_id = ? AND owner_user_id = ? AND status = ? "
-                        + "AND type IN ('FILL_LOCATOR', 'FILL_NODE', 'FILL_FORM')",
-                STATUS_SUPERSEDED, conversationId, userId, STATUS_PENDING);
-        return pending.stream().map(e -> {
+        // 协同轮次 watch 保护中的表单卡保留 PENDING（不清理、不推送 HITL_WITHDRAWN）
+        List<DecisionEntity> supersedable = pending.stream()
+                .filter(e -> !isTurnPrefillWatched(e.decisionId()))
+                .toList();
+        int kept = pending.size() - supersedable.size();
+        if (kept > 0) {
+            log.info("[hitl] 填报向导清理保留本轮协同 watch 保护的决策单: convId={}, userId={}, kept={}",
+                    conversationId, userId, kept);
+        }
+        if (supersedable.isEmpty()) {
+            return List.of();
+        }
+        for (DecisionEntity e : supersedable) {
+            jdbc.update(
+                    "UPDATE agentx_decision SET status = ?, revision = revision + 1 "
+                            + "WHERE decision_id = ? AND status = ?",
+                    STATUS_SUPERSEDED, e.decisionId(), STATUS_PENDING);
+        }
+        return supersedable.stream().map(e -> {
             awaitRegistry.tryComplete(e.decisionId(), DecisionAwaitRegistry.AwaitResult.superseded());
             HitlCardPayload card = toCardPayload(copyWithStatus(e, STATUS_SUPERSEDED), null);
             ToolExecutionContext.emit(AgentStreamEvent.hitlWithdrawn(card.decisionId(), card.type(), card));
@@ -817,7 +897,7 @@ public class DecisionService {
         return sb.toString();
     }
 
-    /** 释放仍在 60s await 中的旧线程（不改 DB 状态，保持 PENDING 供本轮 prefill 或后续处理） */
+    /** 释放仍在 await 中的旧线程（不改 DB 状态，保持 PENDING 供本轮 prefill 或后续处理） */
     public void releaseWaiterForTakeOver(String decisionId) {
         if (StringUtils.hasText(decisionId)) {
             awaitRegistry.tryComplete(decisionId.trim(), DecisionAwaitRegistry.AwaitResult.parked());
@@ -828,6 +908,11 @@ public class DecisionService {
         if (StringUtils.hasText(decisionId)) {
             turnPrefillWatch.put(decisionId.trim(), new AtomicBoolean(false));
         }
+    }
+
+    /** 决策单是否处于本轮「表单挂起期对话协同」watch 保护中（未被 finishTurnPrefillWatch 摘除） */
+    public boolean isTurnPrefillWatched(String decisionId) {
+        return StringUtils.hasText(decisionId) && turnPrefillWatch.containsKey(decisionId.trim());
     }
 
     public void markTurnPrefillHit(String decisionId) {
@@ -1280,6 +1365,12 @@ public class DecisionService {
     }
 
     private DecideResponse buildDecideResponse(DecisionEntity entity, String mode) {
+        return buildDecideResponse(entity, mode, null, null);
+    }
+
+    private DecideResponse buildDecideResponse(DecisionEntity entity, String mode,
+                                              ExecutionResult executionResult,
+                                              HitlCardPayload verifyDecision) {
         String resumePrompt = buildResumePrompt(entity);
         return new DecideResponse(
                 entity.decisionId(),
@@ -1292,8 +1383,79 @@ public class DecisionService {
                 entity.answeredByName(),
                 formatTs(entity.answeredAt()),
                 resumePrompt,
-                toCardPayload(entity, null)
+                toCardPayload(entity, null),
+                executionResult,
+                verifyDecision
         );
+    }
+
+    /**
+     * 快轨直出 L3 终签标记（{@code resolution_mode='FAST_TRACK_DIRECT'}）：
+     * decide 识别该标记后在 {@code ALLOW_ONCE} 批准时同步执行主平台写。
+     *
+     * @return 是否标记成功（决策单不存在/更新失败返回 false）
+     */
+    public boolean markFastTrackDirect(String decisionId) {
+        if (!StringUtils.hasText(decisionId)) {
+            return false;
+        }
+        int updated = jdbc.update(
+                "UPDATE agentx_decision SET resolution_mode = ? WHERE decision_id = ?",
+                RESOLUTION_MODE_FAST_TRACK_DIRECT, decisionId.trim());
+        if (updated == 0) {
+            log.warn("[hitl] 快轨标记失败（决策单不存在）: decisionId={}", decisionId);
+            return false;
+        }
+        log.info("[hitl] 快轨直出决策单已标记: decisionId={}, mode={}", decisionId, RESOLUTION_MODE_FAST_TRACK_DIRECT);
+        return true;
+    }
+
+    /**
+     * 快轨执行失败回退：verifyAndConsume 已把状态 CAS 成 CONSUMED，但主平台写失败时
+     * 「已签字事实」不回滚，仅将状态还原为 APPROVED（consumed_at 清空）供前端提示人工处理。
+     * decide 只能从 PENDING 进入，故还原后的单据不会被再次自动执行。
+     */
+    public void reopenAfterExecutionFailure(String decisionId) {
+        if (!StringUtils.hasText(decisionId)) {
+            return;
+        }
+        int updated = jdbc.update(
+                "UPDATE agentx_decision SET status = ?, consumed_at = NULL, revision = revision + 1 "
+                        + "WHERE decision_id = ? AND status = ?",
+                STATUS_APPROVED, decisionId.trim(), STATUS_CONSUMED);
+        if (updated > 0) {
+            log.warn("[hitl] 快轨执行失败，决策单回退为已签字态: decisionId={}", decisionId);
+        }
+    }
+
+    /** 异常摘要（类名 + 消息，截断 300 字符，防响应/审计膨胀） */
+    private static String summarizeException(Throwable e) {
+        String msg = e.getMessage();
+        String summary = (msg == null || msg.isBlank())
+                ? e.getClass().getSimpleName()
+                : e.getClass().getSimpleName() + ": " + msg;
+        int cap = 300;
+        return summary.length() <= cap ? summary : summary.substring(0, cap) + "…";
+    }
+
+    /** 快轨执行未预期异常审计（tool 带 fast-track: 前缀；detail 记异常摘要与 decisionId） */
+    private void auditFastTrackExecutionError(String conversationId, long userId, DecisionEntity entity,
+                                             String decisionId, String summary) {
+        if (auditLogger == null) {
+            return;
+        }
+        auditLogger.log(ActionAuditLogger.entry()
+                .conversationId(conversationId)
+                .userId(userId)
+                .tool("fast-track:" + entity.toolName())
+                .action("execute-error")
+                .businessObject("decision:" + decisionId)
+                .decisionId(decisionId)
+                .success(false)
+                .errorMessage(summary)
+                .detail("未预期执行异常，decisionId=" + decisionId + "，摘要：" + summary
+                        + "；已签字事实保留（APPROVED）")
+                .build());
     }
 
     private String resolveConversationId(String fallback) {

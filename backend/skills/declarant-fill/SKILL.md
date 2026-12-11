@@ -67,8 +67,8 @@ description: 资料填报——首次申报通过向导卡片（三步定位卡 
 
 仅当用户在节点卡点击「去提交审核」或明确说「提交审核/提交」时才走：
 
-1. **先预检 + 全景小结**：确认不存在"已取得缺主文件 / 非待上传缺摘要"的必填缺项；若有则列出缺项引导补齐，不发起提审。
-2. **收集审核人与提交说明**：调 `listReviewOptions(projectId, subStageId)` 获取常用审核人推荐、可选审核人清单及建议默认提交说明；若用户尚未明确审核人或提交说明，用 **1 张 `ask_user_question(required=true)`** 一次收齐（用户已明确说出审核人与说明则跳过问答卡直接下一步）：
+1. **先预检 + 同轮正文输出全景小结**：确认不存在"已取得缺主文件 / 非待上传缺摘要"的必填缺项；若有则列出缺项引导补齐，不发起提审。通过预检时，先在**同轮正文**用简洁 Markdown 输出提审前全景小结（项目/阶段/批次号、已暂存与待上传概况），紧接着再调用选卡工具。
+2. **收集审核人与提交说明**：调 `listReviewOptions(projectId, subStageId)` 获取常用审核人推荐、可选审核人清单及建议默认提交说明；若用户尚未明确审核人或提交说明，紧接着用 **1 张 `ask_user_question(required=true)`** 一次收齐（遵循「正文看全景，卡片只做选」，卡片仅放标题、Q1/Q2 题目与选项，**严禁在 `contextMarkdown` 重复写一遍提审小结**；用户已明确说出审核人与说明则跳过问答卡直接下一步）：
    - **Q1 选审核人**：`type="multiple"`（支持单选或多选会签），`options` **必须放具体人员**（如「张三（工程管理部）」或「张三」，**严禁只放部门名称**！），部门与推荐说明放进 `optionDescriptions`，`allowCustom=true`；
    - **Q2 填提交说明**：`type="text"`，**必须传入 `defaultValue`**，内容直接使用 `listReviewOptions` 返回的「建议默认提交说明」（或结合本轮已暂存节点/类别内容自动生成），让用户可直接确认或微调。
 3. **直接调用提审工具**：收齐 `submitRemark` + `assigneeIds` / `assigneeNames` 后，直接调用 `submitLedgerForReview(projectIdOrName, phaseIdOrNameOrCode, submitRemark, assigneeIds, assigneeNames)`，由系统弹出 `PERMISSION` 授权确认卡。**严禁要求用户手打任何暗号或确认令牌**。

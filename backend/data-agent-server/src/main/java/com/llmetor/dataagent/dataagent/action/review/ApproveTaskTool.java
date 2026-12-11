@@ -146,7 +146,7 @@ public class ApproveTaskTool {
                 return verifyDone;
             }
         }
-        ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, token, tenant);
+        ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, uid, token, tenant);
         support.requireApprovalTodoTask(task);
         String op = (opinion == null || opinion.isBlank()) ? DEFAULT_OPINION : opinion.trim();
 
@@ -508,7 +508,7 @@ public class ApproveTaskTool {
             if (stored == null || reqBody == null || !ACTION.equals(stored.action()) || !taskId.equals(stored.taskId())) {
                 return "❌ 审批单无效或与任务不匹配（" + confirmToken + "）。请重新发起 approveTask。";
             }
-            ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, token, tenant);
+            ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, uid, token, tenant);
             try {
                 support.requireApprovalTodoTask(task);
                 support.requireLedgerInReview(task);
@@ -530,7 +530,7 @@ public class ApproveTaskTool {
         }
 
         // 现状守卫：任务仍在我待办、台账仍审批中（漂移→作废）
-        ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, token, tenant);
+        ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, uid, token, tenant);
         try {
             support.requireApprovalTodoTask(task);
             support.requireLedgerInReview(task);
@@ -600,7 +600,7 @@ public class ApproveTaskTool {
         }
         audit(uid, conversationId, "approve", task, confirmToken, true, "executed");
         return "✅ 审核通过完成\n- 任务 " + task.title() + "：已办结\n- 影响：" + outcomeNote + "\n"
-                + support.remainingTodoNote(token, tenant);
+                + support.remainingTodoNote(uid, token, tenant);
     }
 
     /** 同计划重签新令牌（现状守卫已通过、参数未变） */

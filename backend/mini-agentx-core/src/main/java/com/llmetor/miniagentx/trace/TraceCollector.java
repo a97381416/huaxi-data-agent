@@ -16,9 +16,38 @@ import java.util.List;
  * </ul>
  *
  * <p>实现约定：所有方法自吞异常尽力而为（审计数据不阻断主流程）；
- * openSession/closeSession 提供 default 空实现，旧实现零改动即可接入。
+ * openSession/closeSession/recordToolSpan 提供 default 空实现，旧实现零改动即可接入。
  */
 public interface TraceCollector {
+
+    /** Span 类型：普通工具调用 */
+    String SPAN_TOOL = "tool";
+    /** Span 类型：人工交互（HITL）工具调用 */
+    String SPAN_HITL = "hitl";
+    /** Span 类型：子智能体委派工具调用 */
+    String SPAN_SUBAGENT = "subagent";
+
+    /**
+     * 工具单步 Span 明细（一个 toolCall 一行）：普通工具 / HITL / 子智能体委派共用一套载体。
+     *
+     * @param conversationId 会话窗口 ID（子 Agent 归一到根会话）
+     * @param sessionId      执行该工具的会话 ID（主会话或子会话）
+     * @param round          所属轮次
+     * @param toolCallId     LLM {@code tool_calls[].id}，与工具调用一一对应
+     * @param agentCode      执行方 Agent 标识（主路由 "router"，子 Agent 如 "data-analysis"）
+     * @param toolName       工具名
+     * @param spanType       {@link #SPAN_TOOL} / {@link #SPAN_HITL} / {@link #SPAN_SUBAGENT}
+     * @param startedAt      开始时刻（毫秒 epoch）
+     * @param endedAt        结束时刻（毫秒 epoch）
+     * @param durationMs     耗时（毫秒，= endedAt - startedAt）
+     * @param success        是否成功
+     * @param errorMessage   失败摘要（成功为 null，最长 2000 字符）
+     */
+    record ToolSpan(String conversationId, String sessionId, int round, String toolCallId,
+                    String agentCode, String toolName, String spanType,
+                    long startedAt, long endedAt, long durationMs,
+                    boolean success, String errorMessage) {
+    }
 
     /**
      * 提问开始：一次用户提问一行。恢复执行（resume）不回调——session 行在原请求已建。
@@ -65,5 +94,14 @@ public interface TraceCollector {
      *                    仅 completed 非空，error/interrupted 传 null）
      */
     default void closeSession(String sessionId, String conversationId, String status, String finalAnswer) {
+    }
+
+    /**
+     * 工具单步 Span：每个工具调用执行完成后（成功/失败/超时/HITL 挂起）回调一次。
+     *
+     * <p>纯旁路可观测能力：默认空实现，旧实现类零改动；实现方必须自吞异常，
+     * 绝不能让埋点失败阻断工具执行或对话主流程。
+     */
+    default void recordToolSpan(ToolSpan span) {
     }
 }

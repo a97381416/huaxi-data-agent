@@ -163,6 +163,20 @@ public class HuaxiAuthService {
         return com.llmetor.dataagent.auth.HuaxiAuthContext.getCurrentUserIdOrNull();
     }
 
+    /** 校验用户是否具有管理员角色（与前端 isAdmin 口径对齐：code in ('admin', 'super_admin')） */
+    public boolean isAdmin(Long userId) {
+        if (userId == null) {
+            return false;
+        }
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_user_role ur "
+                        + "JOIN system_role r ON r.id = ur.role_id "
+                        + "WHERE ur.user_id = ? AND ur.deleted = 0 AND r.deleted = 0 AND r.status = 0 "
+                        + "AND r.code IN ('admin', 'super_admin')",
+                Integer.class, userId);
+        return count != null && count > 0;
+    }
+
     /** 用户信息（UserContextBuilder 消费）：昵称/角色/主部门/生效数据范围 */
     public record HuaxiUserInfo(Long id, String username, String nickname,
                                  java.util.List<String> roles, String deptName,

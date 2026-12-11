@@ -115,7 +115,7 @@ public class RejectTaskTool {
                 return verifyDone;
             }
         }
-        ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, token, tenant);
+        ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, uid, token, tenant);
         support.requireApprovalTodoTask(task);
         if (opinion == null || opinion.isBlank()) {
             return "❌ 驳回意见必填（申报人要靠它知道改什么）。请向用户问清「哪里不行、要改什么」，"
@@ -217,7 +217,7 @@ public class RejectTaskTool {
             if (stored == null || reqBody == null || !ACTION.equals(stored.action()) || !taskId.equals(stored.taskId())) {
                 return "❌ 审批单无效或与任务不匹配（" + confirmToken + "）。请重新发起 rejectTask。";
             }
-            ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, token, tenant);
+            ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, uid, token, tenant);
             try {
                 support.requireApprovalTodoTask(task);
                 support.requireLedgerInReview(task);
@@ -239,7 +239,7 @@ public class RejectTaskTool {
         }
 
         // 现状守卫：任务仍在我待办（被人先驳/先过 → 作废）
-        ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, token, tenant);
+        ReviewSupport.ReviewTaskRef task = support.findMyReviewTask(taskId, uid, token, tenant);
         try {
             support.requireApprovalTodoTask(task);
             support.requireLedgerInReview(task);
@@ -306,7 +306,7 @@ public class RejectTaskTool {
         }
         audit(uid, conversationId, "reject", task, confirmToken, true, "executed");
         return "✅ 审核驳回完成\n- 任务 " + task.title() + "：已办结（驳回）\n- 影响：" + outcomeNote + "\n"
-                + support.remainingTodoNote(token, tenant);
+                + support.remainingTodoNote(uid, token, tenant);
     }
 
     /** 同计划重签新令牌（现状守卫已通过、参数未变） */

@@ -3,7 +3,11 @@ package com.llmetor.dataagent.dataagent.action.task;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.llmetor.dataagent.auth.HuaxiAuthContext;
 import com.llmetor.dataagent.dataagent.action.RestActionClient;
+import com.llmetor.dataagent.dataagent.review.precheck.poll.HuaxiTaskReadRepository;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -22,15 +26,18 @@ import java.util.HashSet;
  *       与 instanceId——**不让 LLM 传 ledgerId**，防幻觉错库。</li>
  *   <li>{@link #loadLedgerView}：台账详情 + STAGE 暂存草稿合并视图；status∈{3,4} 守卫；
  *       基准行 = 有暂存用暂存行（最新意图），否则主表行；锁定行 = 主表 auditStatus=2。</li>
- *   <li>卡片尾巴：工具返回文本末尾追加 ```json {"__card":...}```——LLM 与前端同一数据源
- *       （前端 TOOL_END 拦截提取渲染确认卡/上传槽位卡）。</li>
  * </ul>
  *
  * <p>REST 失败/状态不符抛 {@link TaskFlowException}（携带面向 LLM 的话术），工具层统一
  * catch 后原样返回。ID 一律按字符串处理（19 位雪花超 JS 安全整数，主后端序列化为字符串）。
  */
+@Slf4j
 @Component
 public class TaskLedgerSupport {
+
+    /** 降级 REST 小页早停扫描参数（替代原先 pageSize=200 大页盲扫） */
+    public static final int FALLBACK_SCAN_PAGE_SIZE = 20;
+    private static final int FALLBACK_MAX_SCAN_PAGES = 5;
 
     /** 流程中断异常：消息直接面向 LLM/用户（❌ 前缀），工具层 catch 后原样返回 */
     public static class TaskFlowException extends RuntimeException {
@@ -97,18 +104,47 @@ public class TaskLedgerSupport {
     private final RestActionClient restActionClient;
     private final ObjectMapper mapper = new ObjectMapper();
 
+    /** 共享只读库仓库（可选注入：存在时按主键+assignee 精准定位，零 200 条盲扫） */
+    @Autowired(required = false)
+    private HuaxiTaskReadRepository taskReadRepository;
+
     public TaskLedgerSupport(RestActionClient restActionClient) {
         this.restActionClient = restActionClient;
     }
 
+    /** 测试/手动装配注入共享只读库仓库 */
+    void setTaskReadRepository(HuaxiTaskReadRepository taskReadRepository) {
+        this.taskReadRepository = taskReadRepository;
+    }
+
     // ── 任务定位 ──────────────────────────────────────────────────────────────
 
-    /** todo-page 优先、done-page 兜底扫描定位任务；不在名下返回 null（越权/不存在同口径） */
+    /** 兼容 3 参入口（自动尝试从登录态取 userId 走只读库精准定位，否则降级小页早停扫描） */
     public TaskRef findMyTask(String taskId, String token, Long tenantId) {
+        return findMyTask(taskId, HuaxiAuthContext.getCurrentUserIdOrNull(), token, tenantId);
+    }
+
+    /**
+     * 按 taskId 精准定位本人任务：优先走共享只读库主键+assignee 校验，无库时降级小页（pageSize=20）早停扫描。
+     */
+    public TaskRef findMyTask(String taskId, Long userId, String token, Long tenantId) {
         if (taskId == null || taskId.isBlank()) {
             return null;
         }
         String id = taskId.trim();
+        if (taskReadRepository != null && userId != null) {
+            try {
+                HuaxiTaskReadRepository.UserTaskRow row = taskReadRepository.findUserTaskById(userId, tenantId, id);
+                if (row != null) {
+                    return new TaskRef(row.taskId(), row.instanceId(), row.businessId(), row.nodeType(),
+                            row.title(), row.categoryLabel(), row.approveStatus(), row.partialFlag(),
+                            row.todo(), row.createTime());
+                }
+                return null;
+            } catch (Exception e) {
+                log.warn("[task] 共享只读库按 taskId={} 精准定位失败，降级小页扫描：{}", id, e.getMessage());
+            }
+        }
         TaskRef ref = scanTaskPage(true, id, token, tenantId);
         if (ref == null) {
             ref = scanTaskPage(false, id, token, tenantId);
@@ -117,25 +153,38 @@ public class TaskLedgerSupport {
     }
 
     private TaskRef scanTaskPage(boolean todo, String taskId, String token, Long tenantId) {
-        RestActionClient.ActionResult r = restActionClient.get(
-                "/task-center/task/" + (todo ? "todo-page" : "done-page"),
-                query("pageNo", "1", "pageSize", "200"), token, tenantId);
-        requireOk(r, "查询任务列表");
-        for (JsonNode t : r.data().path("list")) {
-            if (!taskId.equals(t.path("id").asText())) {
-                continue;
+        String path = "/task-center/task/" + (todo ? "todo-page" : "done-page");
+        int scanned = 0;
+        for (int pageNo = 1; pageNo <= FALLBACK_MAX_SCAN_PAGES; pageNo++) {
+            RestActionClient.ActionResult r = restActionClient.get(
+                    path, query("pageNo", String.valueOf(pageNo),
+                            "pageSize", String.valueOf(FALLBACK_SCAN_PAGE_SIZE)), token, tenantId);
+            requireOk(r, "查询任务列表");
+            JsonNode list = r.data().path("list");
+            long total = r.data().path("total").asLong(scanned + list.size());
+            if (!list.isArray() || list.isEmpty()) {
+                return null;
             }
-            JsonNode approveStatus = t.path("approveStatus");
-            return new TaskRef(taskId,
-                    t.path("instanceId").asText(""),
-                    t.path("businessId").asText(""),
-                    t.path("nodeType").asText(""),
-                    t.path("title").asText(""),
-                    t.path("categoryLabel").asText(""),
-                    approveStatus.isNumber() ? approveStatus.asInt() : null,
-                    t.path("partialFlag").asBoolean(false),
-                    todo,
-                    t.path("createTime").asText(""));
+            for (JsonNode t : list) {
+                if (!taskId.equals(t.path("id").asText())) {
+                    continue;
+                }
+                JsonNode approveStatus = t.path("approveStatus");
+                return new TaskRef(taskId,
+                        t.path("instanceId").asText(""),
+                        t.path("businessId").asText(""),
+                        t.path("nodeType").asText(""),
+                        t.path("title").asText(""),
+                        t.path("categoryLabel").asText(""),
+                        approveStatus.isNumber() ? approveStatus.asInt() : null,
+                        t.path("partialFlag").asBoolean(false),
+                        todo,
+                        t.path("createTime").asText(""));
+            }
+            scanned += list.size();
+            if (scanned >= total || list.size() < FALLBACK_SCAN_PAGE_SIZE) {
+                return null;
+            }
         }
         return null;
     }

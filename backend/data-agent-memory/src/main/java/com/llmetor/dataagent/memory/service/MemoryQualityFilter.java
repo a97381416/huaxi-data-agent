@@ -29,6 +29,9 @@ public final class MemoryQualityFilter {
     private static final Pattern MASKED_CELL_RE = Pattern.compile("\\*{6,}");
     private static final Pattern INJECTION_RE = Pattern.compile(
             "(?i)(ignore\\s+previous|system\\s+prompt|bypass\\s+permission|忽略以上指令|绕过权限|忽略数据范围)");
+    /** 剥离运行时注入在 UserMessage 末尾的当前时刻标记，避免干扰水词判断与记忆蒸馏 */
+    private static final Pattern TURN_TIME_TAG_RE = Pattern.compile(
+            "\\s*\\[当前时刻：\\d{4}-\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}:\\d{2}\\]\\s*$");
     private static final int MAX_RENDERED_MSG_CHARS = 800;
 
     private MemoryQualityFilter() {
@@ -41,7 +44,7 @@ public final class MemoryQualityFilter {
             return null;
         }
         if (msg instanceof UserMessage userMsg) {
-            String text = safeTrim(userMsg.getText());
+            String text = stripTurnTimeTag(safeTrim(userMsg.getText()));
             if (isMeaningfulUserText(text)) {
                 return "[用户] " + truncate(text, MAX_RENDERED_MSG_CHARS);
             }
@@ -118,5 +121,9 @@ public final class MemoryQualityFilter {
 
     private static String safeTrim(String s) {
         return s == null ? "" : s.trim();
+    }
+
+    private static String stripTurnTimeTag(String s) {
+        return s == null || s.isEmpty() ? "" : TURN_TIME_TAG_RE.matcher(s).replaceFirst("").trim();
     }
 }

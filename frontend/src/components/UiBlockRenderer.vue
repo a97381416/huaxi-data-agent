@@ -5,6 +5,10 @@
       v-for="(block, index) in knownBlocks"
       :key="`${block.blockType}-${block.toolCallId || index}`"
       :block="block"
+      :precheck-patch-event="block.blockType === 'REVIEW_DETAIL' ? precheckPatchEvent : null"
+      :conversation-id="conversationId"
+      :locked="block.blockType === 'REVIEW_DETAIL' ? Boolean(lockedTasks?.[String(blockPayloadTaskId(block))]) : false"
+      :locked-reason="block.blockType === 'REVIEW_DETAIL' ? (lockedTasks?.[String(blockPayloadTaskId(block))] || '') : ''"
       @action="onAction(block, $event)"
     />
   </div>
@@ -16,7 +20,13 @@ import ReviewTodoListCard from './review/ReviewTodoListCard.vue'
 import ReviewDetailCard from './review/ReviewDetailCard.vue'
 
 const props = defineProps({
-  blocks: { type: Array, default: () => [] }
+  blocks: { type: Array, default: () => [] },
+  /** PRECHECK_DRAFT_PATCH SSE 补丁事件（ChatView 捕获后按 taskId 路由到对应体检卡） */
+  precheckPatchEvent: { type: Object, default: null },
+  /** 当前会话 ID（快轨终签等动作回传给 ChatView 使用） */
+  conversationId: { type: String, default: '' },
+  /** 任务漂移锁定表：{ [taskId]: 原因 }（终签返回 TASK_DRIFTED 后置灰锁定体检卡） */
+  lockedTasks: { type: Object, default: () => ({}) }
 })
 const emit = defineEmits(['action'])
 
@@ -30,6 +40,10 @@ const knownBlocks = computed(() => (props.blocks || []).filter((b) => b && REGIS
 
 function componentFor(type) {
   return REGISTRY[type] || null
+}
+
+function blockPayloadTaskId(block) {
+  return block?.blockPayload?.taskId || block?.taskId || ''
 }
 
 function onAction(block, event) {

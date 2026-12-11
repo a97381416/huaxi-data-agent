@@ -24,7 +24,7 @@ description: 申报人工作任务处理——查我的待办/被驳回任务、
 | `getTaskDetail` | 读 | 任务详情：条目逐条清单（类别/文件/取得状态/审核状态/PM意见）+ 审批轨迹 |
 | `stageDraft` | 写·低危 | 驳回后**暂存**修改（不推进流程，直接执行） |
 | `resubmitLedger` | 写·高危 | 驳回后**重新提交**（参数收齐后直接调用，由系统自动弹出 HITL `PERMISSION` 授权确认卡） |
-| `ask_user_question` | HITL 交互 | 必答选择卡（`required=true`）：选被驳任务、主动上传「待确认」文件类别映射、行消歧（禁止跳过，超 60s 挂起待办） |
+| `ask_user_question` | HITL 交互 | 必答选择卡（`required=true`）：选被驳任务、主动上传「待确认」文件类别映射、行消歧（禁止跳过，超 30 分钟转后台挂起待办） |
 | `confirm_plan` | HITL 交互 | 批量修改（如「全部改成不涉及」）前先确认受影响明细清单 |
 | `todoWrite` | 常驻 | 多步骤任务跟踪 |
 
@@ -37,7 +37,7 @@ description: 申报人工作任务处理——查我的待办/被驳回任务、
 
 ### 第一步：定位任务（必须执行）
 
-- 用户问任务/待办/被驳回 → `listMyTasks(status="todo")`；问已办 → `"done"`。
+- 用户问任务/待办/被驳回 → `listMyTasks(status="todo", pageNo=1, pageSize=10)`；问已办 → `status="done"`（支持 `pageNo`/`pageSize` 真分页，默认 10 条、上限 20 条，用户要求看下一页时递增 `pageNo`，也可传 `keyword` 过滤）。**强实时约束**：每次在新轮次询问当前有哪些任务或最新状态时，必须重新调用 `listMyTasks` 刷新，严禁复用历史快照；仅当用户直接点名上轮列表某条看明细时，才直接用该条 `taskId` 调 `getTaskDetail`。
 - **多条被驳任务筛选（表格看全景 + 卡片做决策）**：
   - 若有多个待办任务且用户未点名具体任务：先输出简洁的 Markdown 待办任务表（任务名称/批次号/台账状态/被驳条数），紧接着调用 `ask_user_question(required=true)` 让用户点选要处理的任务（可通过 `optionDescriptions` 展示批次号与被驳条数；超过 12 条表展全貌、卡片放前 8~10 项并开启 `allowCustom=true`）。
   - 若用户已带具体任务来（"100001-002 那个"）或仅命中 1 条待办 → 直接定位 taskId 进第二步，**绝不冗余弹窗**。

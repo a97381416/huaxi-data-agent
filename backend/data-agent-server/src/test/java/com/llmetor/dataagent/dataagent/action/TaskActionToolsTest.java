@@ -146,7 +146,7 @@ class TaskActionToolsTest {
     // ── 期望辅助（按调用顺序逐条声明）─────────────────────────────────────────
 
     private void expectTaskLookups(String ledgerJson) {
-        server.expect(requestTo(BASE + "/task-center/task/todo-page?pageNo=1&pageSize=200"))
+        server.expect(requestTo(BASE + "/task-center/task/todo-page?pageNo=1&pageSize=20"))
                 .andExpect(method(HttpMethod.GET))
                 .andRespond(withSuccess(ok("{\"list\":[" + TASK_JSON + "],\"total\":1}"), MediaType.APPLICATION_JSON));
         expectLedgerGet(ledgerJson);
@@ -178,7 +178,7 @@ class TaskActionToolsTest {
     @Test
     @DisplayName("listMyTasks：待办富化批次号/被驳条数")
     void listMyTasksEnriches() {
-        server.expect(requestTo(BASE + "/task-center/task/todo-page?pageNo=1&pageSize=100"))
+        server.expect(requestTo(BASE + "/task-center/task/todo-page?pageNo=1&pageSize=10"))
                 .andExpect(method(HttpMethod.GET))
                 .andRespond(withSuccess(ok("{\"list\":[" + TASK_JSON + "],\"total\":1}"), MediaType.APPLICATION_JSON));
         server.expect(requestTo(BASE + "/doc/ledger/get?id=42"))
@@ -187,7 +187,7 @@ class TaskActionToolsTest {
 
         String out = listTool.listMyTasks("todo", USER, TOKEN, TENANT, CONV);
 
-        assertThat(out).contains("待办任务共 1 条", "DOC-QZ-100001-002", "已驳回", "被驳 2 条", TASK_ID);
+        assertThat(out).contains("待办任务共 1 条", "DOC-QZ-100001-002", "已驳回", "被驳 2 条", TASK_ID, "[实时快照");
         server.verify();
     }
 
@@ -451,9 +451,9 @@ class TaskActionToolsTest {
     @DisplayName("越权/不存在任务：todo/done 均无此任务 → 人话拒绝")
     void taskNotInMyListRejected() {
         String empty = ok("{\"list\":[],\"total\":0}");
-        server.expect(requestTo(BASE + "/task-center/task/todo-page?pageNo=1&pageSize=200"))
+        server.expect(requestTo(BASE + "/task-center/task/todo-page?pageNo=1&pageSize=20"))
                 .andRespond(withSuccess(empty, MediaType.APPLICATION_JSON));
-        server.expect(requestTo(BASE + "/task-center/task/done-page?pageNo=1&pageSize=200"))
+        server.expect(requestTo(BASE + "/task-center/task/done-page?pageNo=1&pageSize=20"))
                 .andRespond(withSuccess(empty, MediaType.APPLICATION_JSON));
 
         String out = stageTool.stageDraft(TASK_ID,
@@ -461,6 +461,52 @@ class TaskActionToolsTest {
                 USER, TOKEN, TENANT, CONV);
 
         assertThat(out).contains("未在您的待办/已办中找到该任务");
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("listMyTasks 真分页：透传 pageNo=2&pageSize=5 且返回页码与下一页提示")
+    void listMyTasksPassesPageNoAndPageSize() {
+        server.expect(requestTo(BASE + "/task-center/task/done-page?pageNo=2&pageSize=5"))
+                .andRespond(withSuccess(ok("{\"list\":[" + TASK_JSON + "],\"total\":12}"), MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE + "/doc/ledger/get?id=42"))
+                .andRespond(withSuccess(ok("{\"docNumber\":\"DOC-100001-002\",\"status\":3,\"nodeGroups\":[]}"),
+                        MediaType.APPLICATION_JSON));
+
+        String out = listTool.listMyTasks("done", 2, 5, null, USER, TOKEN, TENANT, CONV);
+
+        assertThat(out)
+                .contains("共 12 条")
+                .contains("第 2/3 页")
+                .contains("pageNo=3")
+                .contains("DOC-100001-002");
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("listMyProjects 真分页：透传 pageNo=2&pageSize=10（告别 pageSize=99）")
+    void listMyProjectsPassesPageNoAndPageSize() {
+        server.expect(requestTo(BASE + "/doc/workbench/my-projects?pageNo=2&pageSize=10"))
+                .andRespond(withSuccess(ok("""
+                        {"total":25,"list":[
+                          {"projectId":"101","projectName":"南三高速公路项目","projectCode":"XM-001","type":"公路","hasWarning":false,"phases":[]}
+                        ]}
+                        """), MediaType.APPLICATION_JSON));
+
+        ActionAuditLogger quietAudit = new ActionAuditLogger(h2()) {
+            @Override
+            public void log(Entry entry) {
+            }
+        };
+        com.llmetor.dataagent.dataagent.action.fill.ListMyProjectsTool projectsTool =
+                new com.llmetor.dataagent.dataagent.action.fill.ListMyProjectsTool(client, quietAudit);
+        String out = projectsTool.listMyProjects(null, 2, 10, USER, TOKEN, TENANT, CONV);
+
+        assertThat(out)
+                .contains("共 25 个")
+                .contains("第 2/3 页")
+                .contains("11. **南三高速公路项目**")
+                .contains("pageNo=3");
         server.verify();
     }
 }

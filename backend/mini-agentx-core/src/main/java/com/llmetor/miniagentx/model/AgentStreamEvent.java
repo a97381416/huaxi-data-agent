@@ -1,9 +1,12 @@
 package com.llmetor.miniagentx.model;
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 import lombok.ToString;
+
+import java.util.Map;
 
 /**
  * 流式事件模型（7 种，对齐原框架 AgentStreamEvent）。
@@ -40,7 +43,9 @@ public class AgentStreamEvent {
         /** 资料填报向导：表单打开期间对话协同 AI 预填推送 */
         FILL_FORM_PREFILL,
         /** 非阻塞业务卡（消息流内嵌，不占用 HITL 工作台、不锁输入框） */
-        UI_BLOCK
+        UI_BLOCK,
+        /** 预审体检单对话微调：按 taskId 原地合并草稿补丁（不重发卡片、不提交终签） */
+        PRECHECK_DRAFT_PATCH
     }
 
     private final Type type;
@@ -80,6 +85,15 @@ public class AgentStreamEvent {
     private final String blockType;
     /** UI_BLOCK：业务卡载荷（版本化 JSON，前端按 blockType 分发渲染） */
     private final Object blockPayload;
+    /**
+     * PRECHECK_DRAFT_PATCH：预审草稿补丁载荷。
+     *
+     * <p>JSON 序列化时经 {@link #getPatchPayload()} 的 {@code @JsonAnyGetter} 拍平到事件顶层，
+     * 前端直接取 {@code data.taskId / data.action / data.overallOpinion / data.rowPatches /
+     * data.selectedApprovers / data.approverCandidates / data.note}；其余事件该字段为 null，
+     * 不产生任何多余顶层键，老报文保持零变化。</p>
+     */
+    private final Map<String, Object> patchPayload;
 
     private AgentStreamEvent(Type type, String content, String toolName, String toolCallId,
                              String arguments, String result, Boolean success, String code, String message,
@@ -88,7 +102,7 @@ public class AgentStreamEvent {
                              Long elapsedMs, Integer rounds) {
         this(type, content, toolName, toolCallId, arguments, result, success, code, message, detail,
                 pauseReason, totalPromptTokens, totalCompletionTokens, conversationId, sessionId,
-                elapsedMs, rounds, null, null, null, null, null, null, null);
+                elapsedMs, rounds, null, null, null, null, null, null, null, null);
     }
 
     private AgentStreamEvent(Type type, String content, String toolName, String toolCallId,
@@ -98,7 +112,7 @@ public class AgentStreamEvent {
                              Long elapsedMs, Integer rounds, String agentCode, String parentToolCallId) {
         this(type, content, toolName, toolCallId, arguments, result, success, code, message, detail,
                 pauseReason, totalPromptTokens, totalCompletionTokens, conversationId, sessionId,
-                elapsedMs, rounds, agentCode, parentToolCallId, null, null, null, null, null);
+                elapsedMs, rounds, agentCode, parentToolCallId, null, null, null, null, null, null);
     }
 
     private AgentStreamEvent(Type type, String content, String toolName, String toolCallId,
@@ -110,7 +124,7 @@ public class AgentStreamEvent {
         this(type, content, toolName, toolCallId, arguments, result, success, code, message, detail,
                 pauseReason, totalPromptTokens, totalCompletionTokens, conversationId, sessionId,
                 elapsedMs, rounds, agentCode, parentToolCallId, decisionId, hitlType, hitlPayload,
-                null, null);
+                null, null, null);
     }
 
     private AgentStreamEvent(Type type, String content, String toolName, String toolCallId,
@@ -120,6 +134,19 @@ public class AgentStreamEvent {
                              Long elapsedMs, Integer rounds, String agentCode, String parentToolCallId,
                              String decisionId, String hitlType, Object hitlPayload,
                              String blockType, Object blockPayload) {
+        this(type, content, toolName, toolCallId, arguments, result, success, code, message, detail,
+                pauseReason, totalPromptTokens, totalCompletionTokens, conversationId, sessionId,
+                elapsedMs, rounds, agentCode, parentToolCallId, decisionId, hitlType, hitlPayload,
+                blockType, blockPayload, null);
+    }
+
+    private AgentStreamEvent(Type type, String content, String toolName, String toolCallId,
+                             String arguments, String result, Boolean success, String code, String message,
+                             String detail, String pauseReason, Long totalPromptTokens,
+                             Long totalCompletionTokens, String conversationId, String sessionId,
+                             Long elapsedMs, Integer rounds, String agentCode, String parentToolCallId,
+                             String decisionId, String hitlType, Object hitlPayload,
+                             String blockType, Object blockPayload, Map<String, Object> patchPayload) {
         this.type = type;
         this.content = content;
         this.toolName = toolName;
@@ -144,6 +171,16 @@ public class AgentStreamEvent {
         this.hitlPayload = hitlPayload;
         this.blockType = blockType;
         this.blockPayload = blockPayload;
+        this.patchPayload = patchPayload;
+    }
+
+    /**
+     * PRECHECK_DRAFT_PATCH 任意字段展开：把 {@link #patchPayload} 的键值直接写到事件 JSON 顶层，
+     * 与 {@code type} 并列（null 时不产生任何额外字段）。
+     */
+    @JsonAnyGetter
+    public Map<String, Object> getPatchPayload() {
+        return patchPayload;
     }
 
     /** M-SA1：为事件附加子 Agent 溯源归属标记，返回新实例 */
@@ -151,7 +188,7 @@ public class AgentStreamEvent {
         return new AgentStreamEvent(type, content, toolName, toolCallId, arguments, result, success,
                 code, message, detail, pauseReason, totalPromptTokens, totalCompletionTokens,
                 conversationId, sessionId, elapsedMs, rounds, agentCode, parentToolCallId,
-                decisionId, hitlType, hitlPayload, blockType, blockPayload);
+                decisionId, hitlType, hitlPayload, blockType, blockPayload, patchPayload);
     }
 
     public static AgentStreamEvent thinking(String delta) {
@@ -248,5 +285,24 @@ public class AgentStreamEvent {
         return new AgentStreamEvent(Type.UI_BLOCK, null, toolName, toolCallId, null, null, null,
                 null, null, null, null, null, null, conversationId, sessionId,
                 null, null, null, null, null, null, null, blockType, blockPayload);
+    }
+
+    /**
+     * PRECHECK_DRAFT_PATCH：预审体检单对话微调补丁（不重发卡片、不创建决策单、不提交终签）。
+     *
+     * <p>载荷经 {@code @JsonAnyGetter} 拍平到事件顶层，序列化形态：</p>
+     * <pre>{@code
+     * {"type":"PRECHECK_DRAFT_PATCH","taskId":"1908812001","action":"partial",
+     *  "overallOpinion":"部分通过。","rowPatches":[{"rowNo":2,"pass":false,"opinion":"..."}],
+     *  "selectedApprovers":[{"userId":"101","nickname":"王建国","deptName":"分管副总"}],
+     *  "approverCandidates":[],"note":"已按指令更新 #2"}
+     * }</pre>
+     */
+    public static AgentStreamEvent precheckDraftPatch(Map<String, Object> patchPayload) {
+        return new AgentStreamEvent(Type.PRECHECK_DRAFT_PATCH,
+                null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null,
+                patchPayload);
     }
 }

@@ -2,6 +2,8 @@ package com.llmetor.dataagent.dataagent.action;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.llmetor.dataagent.dataagent.trace.TraceSpanStore;
+import com.llmetor.miniagentx.trace.TraceSpanContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -13,6 +15,7 @@ import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
+import org.springframework.web.util.UriComponentsBuilder;
 
 import java.io.EOFException;
 import java.io.IOException;
@@ -24,6 +27,7 @@ import java.net.UnknownHostException;
 import javax.net.ssl.SSLHandshakeException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -93,6 +97,17 @@ public class RestActionClient {
     private final RestClient restClient;
     private final ObjectMapper mapper = new ObjectMapper();
     private final int readRetryTimes;
+    /** 主后端基址（拼 Span 的完整 URL） */
+    private final String baseUrl;
+    /** 基址路径部分（如 /admin-api），拼 Span 的 short_path */
+    private final String basePath;
+
+    /**
+     * 外部 HTTP Span 落库（链路追踪块 2）：容器内注入；
+     * 单测直接构造时保持 null，零影响（不得为此改动既有构造器签名）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TraceSpanStore traceSpanStore;
 
     @org.springframework.beans.factory.annotation.Autowired
     public RestActionClient(
@@ -122,35 +137,52 @@ public class RestActionClient {
         }
         this.restClient = builder.baseUrl(baseUrl).build();
         this.readRetryTimes = readRetryTimes;
+        this.baseUrl = baseUrl;
+        this.basePath = extractBasePath(baseUrl);
         log.info("[action] RestActionClient 就绪: baseUrl={}, readRetryTimes={}, 写请求不重试",
                 baseUrl, readRetryTimes);
+    }
+
+    /** 测试注入：外部 HTTP Span 落库（生产由容器 @Autowired(required=false) 注入） */
+    void setTraceSpanStore(TraceSpanStore traceSpanStore) {
+        this.traceSpanStore = traceSpanStore;
+    }
+
+    /** 基址路径部分（如 {@code /admin-api}）；解析失败返回空串（short_path 退化为 path 本身） */
+    private static String extractBasePath(String baseUrl) {
+        try {
+            String path = java.net.URI.create(baseUrl).getPath();
+            return path == null ? "" : path;
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     // ── 对外方法：path 为 /admin-api 之后的路径（如 /doc/ledger/get）────────────
 
     /** 读（GET）：网络异常/5xx 重试 readRetryTimes 次 */
     public ActionResult get(String path, Map<String, String> query, String token, Long tenantId) {
-        ActionResult result = exchangeOnce(path, query, token, tenantId, HttpMethod.GET, null);
+        ActionResult result = exchangeOnce(path, query, token, tenantId, HttpMethod.GET, null, 1);
         for (int attempt = 0; attempt < readRetryTimes && isRetryable(result); attempt++) {
             log.warn("[action] GET {} 第{}次重试（errorType={}）", path, attempt + 1, result.errorType());
-            result = exchangeOnce(path, query, token, tenantId, HttpMethod.GET, null);
+            result = exchangeOnce(path, query, token, tenantId, HttpMethod.GET, null, attempt + 2);
         }
         return result;
     }
 
     /** 写（POST）：不重试 */
     public ActionResult post(String path, Object body, String token, Long tenantId) {
-        return exchangeOnce(path, null, token, tenantId, HttpMethod.POST, body);
+        return exchangeOnce(path, null, token, tenantId, HttpMethod.POST, body, 1);
     }
 
     /** 写（PUT）：不重试 */
     public ActionResult put(String path, Object body, String token, Long tenantId) {
-        return exchangeOnce(path, null, token, tenantId, HttpMethod.PUT, body);
+        return exchangeOnce(path, null, token, tenantId, HttpMethod.PUT, body, 1);
     }
 
     /** 写（DELETE）：不重试 */
     public ActionResult delete(String path, Map<String, String> query, String token, Long tenantId) {
-        return exchangeOnce(path, query, token, tenantId, HttpMethod.DELETE, null);
+        return exchangeOnce(path, query, token, tenantId, HttpMethod.DELETE, null, 1);
     }
 
     // ── 内部实现 ──────────────────────────────────────────────────────────────
@@ -163,12 +195,23 @@ public class RestActionClient {
     private static final DateTimeFormatter REQ_TS_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private ActionResult exchangeOnce(String path, Map<String, String> query,
-                                      String token, Long tenantId, HttpMethod method, Object body) {
+                                      String token, Long tenantId, HttpMethod method, Object body,
+                                      int attemptNo) {
         if (token == null || token.isBlank()) {
+            // 缺登录态：本次没有发出任何 HTTP 请求，不记 HTTP Span
             return ActionResult.fail(0, 401, "当前会话缺少登录凭证，请重新登录后再执行该操作。", ErrorType.AUTH_MISSING);
         }
         boolean isWrite = method != HttpMethod.GET;
         String requestTime = LocalDateTime.now().format(REQ_TS_FMT);
+
+        // 链路追踪块 2：单次尝试的 HTTP Span 采集（纯旁路；无 TraceSpanContext 时直接跳过，零影响）
+        long spanStartedAt = System.currentTimeMillis();
+        Integer spanHttpStatus = null;
+        String spanStatusText = null;
+        String spanRespHeadersJson = null;
+        String spanRespBody = null;
+        boolean spanSuccess = false;
+        String spanErrorMessage = null;
         try {
             RestClient.RequestBodySpec spec = restClient
                     .method(method)
@@ -188,26 +231,44 @@ public class RestActionClient {
                     ? spec.contentType(MediaType.APPLICATION_JSON).body(body).retrieve()
                     : spec.retrieve();
             String json = response.body(String.class);
+            spanHttpStatus = 200;
+            spanStatusText = "OK";
+            spanRespBody = json;
+            spanSuccess = true;
             return parseCommonResult(200, json);
         } catch (RestClientResponseException e) {
             int status = e.getStatusCode().value();
             String json = e.getResponseBodyAsString();
+            spanHttpStatus = status;
+            spanStatusText = e.getStatusText();
+            spanRespBody = json;
+            spanRespHeadersJson = headersToJson(e.getResponseHeaders());
+            spanSuccess = status >= 200 && status < 300;
             if (isWrite && status == 504) {
                 log.warn("[action] 写请求 504 超时（结果未知，严禁自动重试）: {} {}", method, path);
+                spanErrorMessage = "HTTP 504 Gateway Timeout";
                 throw new UnknownOutcomeException(method.name(), path, requestTime,
                         "HTTP 504 Gateway Timeout", status, e);
             }
             if (status >= 500) {
                 // 5xx：服务级异常，可重试分类；尽量从 body 取原因，取不到用固定降级话术
                 String reason = extractMsg(json);
+                spanErrorMessage = "HTTP " + status + (reason == null ? "" : "：" + reason);
                 return ActionResult.fail(status, null,
                         "主系统服务异常（HTTP " + status + "）"
                                 + (reason == null ? "，请稍后再试或前往主平台操作。" : "：" + reason),
                         ErrorType.SERVER_ERROR);
             }
             // 4xx：yudao GlobalExceptionHandler 仍返回 CommonResult JSON（401/403/400）
-            return parseCommonResult(status, json);
+            ActionResult result = parseCommonResult(status, json);
+            if (!result.success()) {
+                spanErrorMessage = result.msg();
+            }
+            return result;
         } catch (ResourceAccessException e) {
+            spanHttpStatus = 0;
+            spanStatusText = e.getClass().getSimpleName();
+            spanErrorMessage = summarizeNetworkError(e);
             if (isWrite && isUnknownOutcomeCause(e)) {
                 String summary = summarizeNetworkError(e);
                 log.warn("[action] 写请求发生未知结果网络异常（严禁自动重试）: {} {} - {}", method, path, summary);
@@ -218,6 +279,9 @@ public class RestActionClient {
                     "主系统暂不可达（网络异常），请稍后再试，或前往主平台操作。查询类问题不受影响。",
                     ErrorType.UNREACHABLE);
         } catch (RestClientException e) {
+            spanHttpStatus = 0;
+            spanStatusText = e.getClass().getSimpleName();
+            spanErrorMessage = summarizeNetworkError(e);
             if (isWrite && isUnknownOutcomeCause(e)) {
                 String summary = summarizeNetworkError(e);
                 log.warn("[action] 写请求响应中断（结果未知，严禁自动重试）: {} {} - {}", method, path, summary);
@@ -226,9 +290,96 @@ public class RestActionClient {
             log.warn("[action] 转发异常: {} {} - {}", method, path, e.getMessage());
             return ActionResult.fail(0, null, "调用主系统时发生未知异常，请稍后再试。", ErrorType.SERVER_ERROR);
         } catch (Exception e) {
+            spanHttpStatus = 0;
+            spanStatusText = e.getClass().getSimpleName();
+            spanErrorMessage = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             log.warn("[action] 转发异常: {} {} - {}", method, path, e.getMessage());
             return ActionResult.fail(0, null, "调用主系统时发生未知异常，请稍后再试。", ErrorType.SERVER_ERROR);
+        } finally {
+            recordHttpSpan(path, query, token, tenantId, method, body, attemptNo,
+                    spanStartedAt, System.currentTimeMillis(), spanHttpStatus, spanStatusText,
+                    spanRespHeadersJson, spanRespBody, spanSuccess, spanErrorMessage);
         }
+    }
+
+    /**
+     * 链路追踪块 2：把本次 HTTP 尝试旁路写入 agentx_trace_http_span。
+     * <ul>
+     *   <li>无 {@link TraceSpanStore}（单测构造路径）或不在工具执行线程（{@link TraceSpanContext#current()} 为 null）→ 不写；</li>
+     *   <li>请求头统一走 {@link TraceSpanStore#maskHeadersJson}：token 明文绝不落库；</li>
+     *   <li>任何异常自吞（debug），绝不改变业务返回值 / 重试 / 异常抛出语义。</li>
+     * </ul>
+     */
+    private void recordHttpSpan(String path, Map<String, String> query, String token, Long tenantId,
+                               HttpMethod method, Object body, int attemptNo,
+                               long startedAt, long endedAt, Integer httpStatus, String statusText,
+                               String respHeadersJson, String respBody, boolean success, String errorMessage) {
+        TraceSpanStore store = this.traceSpanStore;
+        if (store == null) {
+            return;
+        }
+        try {
+            TraceSpanContext.Info ctx = TraceSpanContext.current();
+            if (ctx == null) {
+                return;
+            }
+            String reqBody = null;
+            if (body != null) {
+                try {
+                    reqBody = mapper.writeValueAsString(body);
+                } catch (Exception e) {
+                    reqBody = String.valueOf(body);
+                }
+            }
+            Map<String, String> reqHeaders = new LinkedHashMap<>();
+            reqHeaders.put("Authorization", "Bearer " + token);
+            if (tenantId != null) {
+                reqHeaders.put("tenant-id", String.valueOf(tenantId));
+            }
+            reqHeaders.put("Accept", MediaType.APPLICATION_JSON_VALUE);
+            if (body != null) {
+                reqHeaders.put("Content-Type", MediaType.APPLICATION_JSON_VALUE);
+            }
+            String queryJson = null;
+            if (query != null && !query.isEmpty()) {
+                try {
+                    queryJson = mapper.writeValueAsString(query);
+                } catch (Exception e) {
+                    queryJson = String.valueOf(query);
+                }
+            }
+            store.saveHttpSpan(new TraceSpanStore.HttpSpanRecord(
+                    ctx.conversationId(), ctx.sessionId(), ctx.toolCallId(), ctx.agentCode(),
+                    attemptNo, method.name(), fullUrl(path, query), basePath + path, queryJson,
+                    TraceSpanStore.maskHeadersJson(reqHeaders), reqBody, false,
+                    httpStatus, statusText, respHeadersJson, respBody, false,
+                    startedAt, endedAt, Math.max(0L, endedAt - startedAt), success, errorMessage));
+        } catch (Exception e) {
+            log.debug("[action] HTTP Span 采集失败（旁路自吞）: {} {}", method, path, e);
+        }
+    }
+
+    /** 完整请求 URL = baseUrl + path + query（与 RestClient 实际请求同源） */
+    private String fullUrl(String path, Map<String, String> query) {
+        UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(baseUrl).path(path);
+        if (query != null) {
+            query.forEach((k, v) -> {
+                if (k != null && v != null) {
+                    builder.queryParam(k, v);
+                }
+            });
+        }
+        return builder.build().toUriString();
+    }
+
+    /** 响应头 JSON（脱敏后；取不到返回 null） */
+    private String headersToJson(HttpHeaders headers) {
+        if (headers == null || headers.isEmpty()) {
+            return null;
+        }
+        Map<String, String> flat = new LinkedHashMap<>();
+        headers.forEach((name, values) -> flat.put(name, String.join(", ", values)));
+        return TraceSpanStore.maskHeadersJson(flat);
     }
 
     /**

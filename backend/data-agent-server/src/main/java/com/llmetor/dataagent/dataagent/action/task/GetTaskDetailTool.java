@@ -62,7 +62,7 @@ public class GetTaskDetailTool {
         Long tenant = TaskIds.parseLong(tenantId);
 
         try {
-            TaskLedgerSupport.TaskRef task = support.findMyTask(taskId, token, tenant);
+            TaskLedgerSupport.TaskRef task = support.findMyTask(taskId, uid, token, tenant);
             if (task == null) {
                 return "❌ 未在您的待办/已办中找到该任务（任务 ID 无效、已办结或不属于您）。请先用 listMyTasks 确认任务 ID。";
             }

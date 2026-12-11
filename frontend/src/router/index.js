@@ -72,10 +72,32 @@ const routes = [
         meta: { title: '模型管理', adminOnly: true }
       },
       {
+        // AI 预审规则管理（《规则管理》拆分方案：特殊规则库/通用底线/空缺策略/规则建议）
+        path: 'review-rules',
+        name: 'review-rule-manage',
+        component: () => import('@/views/ReviewRuleManageView.vue'),
+        meta: { title: '预审规则', adminOnly: true }
+      },
+      {
         path: 'eval',
         name: 'eval-report',
         component: () => import('@/views/EvalReportView.vue'),
         meta: { title: '评测报告', adminOnly: true }
+      },
+      {
+        // 独立「链路追踪」模块（与 /monitor 解耦）：列表页一行 = 一个会话，详情页 = 单问完整执行链路
+        // 普通用户可用（后端强制本人数据隔离），不设 adminOnly
+        path: 'traces',
+        name: 'trace-list',
+        component: () => import('@/views/trace/AgentTraceListView.vue'),
+        meta: { title: '链路追踪' }
+      },
+      {
+        path: 'traces/:conversationId',
+        name: 'trace-detail',
+        component: () => import('@/views/trace/AgentTraceDetailView.vue'),
+        props: true,
+        meta: { title: '执行链路详情' }
       },
       {
         // 监控中心（融入主框架的普通菜单页：仅页内二级页签 + Ctrl+K 搜索，无独立顶栏/侧栏）

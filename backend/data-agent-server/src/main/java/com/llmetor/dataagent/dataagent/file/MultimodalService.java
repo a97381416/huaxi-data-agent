@@ -19,12 +19,13 @@ import org.springframework.util.MimeTypeUtils;
 import org.springframework.web.client.RestClient;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * 多模态识别服务（M5，图片 → 文本描述）。
  *
- * <p>独立 OpenAiChatModel（DashScope 兼容端点，qwen VL 系），与主模型 MiniMax 分离。
+ * <p>独立 OpenAiChatModel（OpenAI 兼容端点，原 DashScope qwen VL 系，现智谱 GLM-5.3-Flash），与主模型 MiniMax 分离。
  * 刻意用 JDK HttpURLConnection（SimpleClientHttpRequestFactory）实现——规避 Reactor Netty
  * 出站 buffer 对大 base64 图片 body 的卡死问题（原版同款决策）。
  * Bean 只在配置了 multimodal.api-key 时创建；AnalyzeFileTool 对 Bean 缺失有降级提示。
@@ -47,6 +48,10 @@ public class MultimodalService {
     @Value("${data-agent.multimodal.model:qwen-vl-max}")
     private String model;
 
+    /** chat/completions 路径（智谱 v4 等非标准端点需覆盖，默认 OpenAI 标准 /v1/chat/completions） */
+    @Value("${data-agent.multimodal.completions-path:/v1/chat/completions}")
+    private String completionsPath;
+
     @Value("${data-agent.multimodal.temperature:0.2}")
     private double temperature;
 
@@ -67,6 +72,7 @@ public class MultimodalService {
                         .restClientBuilder(RestClient.builder().requestFactory(factory))
                         .baseUrl(baseUrl)
                         .apiKey(new SimpleApiKey(apiKey))
+                        .completionsPath(completionsPath)
                         .build())
                 .defaultOptions(OpenAiChatOptions.builder()
                         .model(model)
@@ -102,6 +108,55 @@ public class MultimodalService {
         } catch (Exception e) {
             throw new RuntimeException("图片识别失败: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * 多图结构化推理入参封装。
+     */
+    public record ImagePayload(byte[] bytes, String mimeType) {
+    }
+
+    /**
+     * 一次请求发送多张图片 + 自定义结构化提示词（沿用 SimpleClientHttpRequestFactory 规避大 base64 卡死）。
+     *
+     * @param images      图片列表（建议每批 ≤ 4 张）
+     * @param promptText  结构化推理提示词
+     * @param temperature 采样温度（为 null 时使用默认配置）
+     * @return 模型原始响应文本
+     */
+    public String callMultiImage(List<ImagePayload> images, String promptText, Double temperature) {
+        if (images == null || images.isEmpty()) {
+            throw new IllegalArgumentException("多图识别图片列表不能为空");
+        }
+        List<Media> mediaList = new ArrayList<>(images.size());
+        for (ImagePayload img : images) {
+            if (img == null || img.bytes() == null || img.bytes().length == 0) {
+                continue;
+            }
+            MimeType mime = (img.mimeType() != null && !img.mimeType().isBlank())
+                    ? MimeType.valueOf(img.mimeType())
+                    : MimeTypeUtils.IMAGE_JPEG;
+            mediaList.add(new Media(mime, new ByteArrayResource(img.bytes())));
+        }
+        if (mediaList.isEmpty()) {
+            throw new IllegalArgumentException("有效图片字节不能为空");
+        }
+
+        UserMessage userMessage = UserMessage.builder()
+                .text(promptText != null ? promptText : IMAGE_PROMPT)
+                .media(mediaList)
+                .build();
+
+        OpenAiChatOptions callOptions = OpenAiChatOptions.builder()
+                .model(model)
+                .temperature(temperature != null ? temperature : this.temperature)
+                .build();
+
+        String resp = multimodalChatModel.call(new Prompt(List.of(userMessage), callOptions))
+                .getResult().getOutput().getText();
+        log.info("[file] 多图视觉推理完成: imageCount={} | 响应长度={}",
+                mediaList.size(), resp == null ? 0 : resp.length());
+        return resp == null ? "" : resp.trim();
     }
 
     private MimeType detectMimeType(String fileName) {
